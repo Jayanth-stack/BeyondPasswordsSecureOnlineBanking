@@ -226,6 +226,60 @@ class TransactionOwnershipQueryTests(unittest.TestCase):
         self.cust_cursor.fetchone.return_value = None
         self.assertFalse(Customers().owns_pending_transaction("alice", 10))
 
+    def test_overdraft_cancel_does_not_bind_owner(self):
+        from customer import Customers
+
+        Customers()._cancel_pending_transaction(55)
+        sql, params = self.cust_cursor.execute.call_args[0]
+        self.assertIn("status = 1", sql)
+        self.assertEqual(params, (55,))
+        self.assertNotIn("approver1_id", sql)
+
+    def test_credit_overdraft_closes_pending_without_owner_check(self):
+        from customer import Customers
+
+        customer = Customers()
+        self.cust_cursor.fetchall.side_effect = [[(1,)], [(0,)], [(0.0, 1, "credit")]]
+        with patch.object(customer, "_cancel_pending_transaction") as cancel:
+            self.assertEqual(
+                customer.fund_transfers(10, 20, 5001.0, transaction_no=55),
+                "Insufficient Balance in Credit Card",
+            )
+            cancel.assert_called_once_with(55)
+
+
+class DenyRequestGetMutationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = app.test_client()
+        self.client.testing = True
+
+    def test_get_deny_request_still_cancels_owned_pending(self):
+        with self.client.session_transaction() as sess:
+            sess["userid"] = "alice"
+            sess["usertype"] = "customer"
+        with patch("app.Customers") as customers_cls:
+            customers_cls.return_value.deny_funds_requested.return_value = "Request Cancelled"
+            response = self.client.get(
+                "/denyRequest",
+                json={"userid": "alice", "transaction_no": 99},
+            )
+        self.assertEqual(response.status_code, 200)
+        customers_cls.return_value.deny_funds_requested.assert_called_once_with(99, "alice")
+
+    def test_staff_session_cannot_use_customer_deny_route(self):
+        with self.client.session_transaction() as sess:
+            sess["userid"] = "emp1"
+            sess["usertype"] = "employee"
+            sess["emp_tier"] = 2
+        with patch("app.Customers") as customers_cls, patch("app.Employee") as emp_cls:
+            response = self.client.post(
+                "/denyRequest",
+                json={"userid": "emp1", "transaction_no": 9},
+            )
+        self.assertEqual(response.status_code, 403)
+        customers_cls.return_value.deny_funds_requested.assert_not_called()
+        emp_cls.return_value.deny_funds_requested.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

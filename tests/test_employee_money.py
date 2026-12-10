@@ -145,6 +145,10 @@ class EmployeeAuthTests(unittest.TestCase):
         self.assertIn("Request Denied by Bank", sql)
         self.assertIn("status=0", sql)
         self.assertIn("9", sql)
+        # Staff deny is keyed only by transaction_no — already-settled rows can be rewritten.
+        self.assertNotIn("status = 1", sql)
+        self.assertNotIn("status=1", sql)
+        self.assertNotIn("approver1_id", sql)
 
     def test_get_tier_employees(self):
         self.cursor.fetchall.return_value = []
