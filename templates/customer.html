@@ -111,6 +111,15 @@
         </button>
 
         <button type="button" class="btn btn-primary btn-block"
+        id="zelle_menu">
+        <span class="glyphicon glyphicon-flash gi-3x"
+        style="color: white" aria-hidden="true">
+        </span>
+        <br />
+        Zelle
+        </button>
+
+        <button type="button" class="btn btn-primary btn-block"
         id="service_requests_menu">
         <span class="glyphicon glyphicon-edit gi-3x"
         style="color: white" aria-hidden="true">
@@ -351,6 +360,79 @@
           </table>
           <select id="wire_open_select" style="height:30px;margin-right:5px;">
             <option value="select">Select open wire</option>
+          </select>
+        </div>
+        <div id="zelle_pane" style="display:none;">
+          <p id="zelle_summary" style="color:white;">Active: 0 &middot; open: 0 &middot; YTD sent: $0.00 &middot; fees: $0.00</p>
+          <p id="zelle_clock" style="color:white;">Instant 24/7 &middot; Standard 16:00 ET &middot; Fast 18:00 ET</p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="zelle_bene_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Payee</th>
+                <th>FI</th>
+                <th>Token</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <h5 style="color:white;">Add a Zelle payee</h5>
+          <input type="text" id="zelle_nickname" placeholder="Nickname" style="height:30px;width:140px;margin-right:5px;">
+          <input type="text" id="zelle_legal_name" placeholder="Legal name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="zelle_payee_name" placeholder="Payee name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="zelle_bank_code" placeholder="FI 211370" maxlength="6" style="height:30px;width:110px;margin-right:5px;">
+          <input type="text" id="zelle_account_number" placeholder="Token" style="height:30px;width:120px;margin-right:5px;">
+          <select id="zelle_default_account" style="height:30px;margin-right:5px;">
+            <option value="select">Internal account</option>
+          </select>
+          <select id="zelle_proxy_type" style="height:30px;margin-right:5px;">
+            <option value="phone">Phone</option>
+            <option value="email">Email</option>
+            <option value="aba">ABA</option>
+            <option value="zell">Token</option>
+          </select>
+          <input type="text" id="zelle_proxy" placeholder="Phone / email / ABA" style="height:30px;width:180px;margin-right:5px;">
+          <button type="button" id="zelle_add_btn" class="btn btn-primary">Add payee</button>
+          <h5 style="color:white;">Send Zelle Instant / Standard / Fast</h5>
+          <select id="zelle_bene_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select payee</option>
+          </select>
+          <input type="text" id="zelle_amount" placeholder="Amount" style="height:30px;width:100px;margin-right:5px;">
+          <select id="zelle_rail" style="height:30px;margin-right:5px;">
+            <option value="inst">Instant</option>
+            <option value="std">Standard</option>
+            <option value="fst">Fast</option>
+          </select>
+          <select id="zelle_purpose" style="height:30px;margin-right:5px;">
+            <option value="family">Family</option>
+            <option value="goods">Goods</option>
+            <option value="payroll">Payroll</option>
+            <option value="rent">Rent</option>
+            <option value="other">Other</option>
+          </select>
+          <input type="text" id="zelle_memo" placeholder="Memo" style="height:30px;width:140px;margin-right:5px;">
+          <button type="button" id="zelle_preview_btn" class="btn btn-primary">Preview</button>
+          <button type="button" id="zelle_send_btn" class="btn btn-primary">Send</button>
+          <button type="button" id="zelle_cancel_btn" class="btn btn-primary">Cancel open</button>
+          <button type="button" id="zelle_pause_btn" class="btn btn-primary">Pause</button>
+          <button type="button" id="zelle_resume_btn" class="btn btn-primary">Resume</button>
+          <button type="button" id="zelle_archive_btn" class="btn btn-primary">Archive</button>
+          <p id="zelle_result" style="color:yellow;margin-top:10px;"></p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="zelle_history_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Amount</th>
+                <th>USD</th>
+                <th>Status</th>
+                <th>E2E</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <select id="zelle_open_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select open Zelle</option>
           </select>
         </div>
         <div id="account_details_pane" style="display:none;">
