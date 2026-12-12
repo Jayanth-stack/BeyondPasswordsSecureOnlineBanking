@@ -321,6 +321,7 @@ function appendSecondaryData(customer_id, data) {
   fillCustomerAccTbl(data);
   fillStaffLinked(data);
   fillStaffWires(data);
+  fillStaffZPayIn(data);
   if($('#cust_details_card').css('display')=='none'){
     $('#cust_details_card').show();
   }
@@ -460,6 +461,68 @@ function postStaffWire(path, payload) {
   }).then(function(response) {
     return response.json().then(function(body) {
       var result = document.getElementById('staff_wire_result');
+      if (!response.ok) {
+        if (result) { result.innerHTML = (body && (body.message || body.error)) || 'Failed'; }
+        return;
+      }
+      if (result) { result.innerHTML = body.message || 'Done'; }
+      getCustomer($('#customer_id_input').val() || document.getElementById('customer_id').innerHTML);
+    });
+  }).catch(function(error) {
+    console.error(error);
+  });
+}
+
+function fillStaffZPayIn(data) {
+  var snapshot = data.ZPayIn || {};
+  var card = document.getElementById('staff_zpay_in_card');
+  if (!card) {
+    return;
+  }
+  card.style.display = 'block';
+  var summary = document.getElementById('staff_zpay_in_summary');
+  if (summary) {
+    summary.innerHTML = 'YTD received: $' + (snapshot.ytd_received || '0.00');
+  }
+  var keyTable = document.getElementById('staff_zpay_in_key_tbl');
+  var keyBody = keyTable.getElementsByTagName('tbody')[0];
+  keyBody.innerHTML = '';
+  var keys = snapshot.keys || [];
+  for (var i = 0; i < keys.length; i++) {
+    var krow = keyBody.insertRow(-1);
+    krow.insertCell(0).innerHTML = keys[i].nickname;
+    krow.insertCell(1).innerHTML = keys[i].proxy_type;
+    krow.insertCell(2).innerHTML = keys[i].proxy_masked;
+    krow.insertCell(3).innerHTML = keys[i].status;
+  }
+  var table = document.getElementById('staff_zpay_in_tbl');
+  var body = table.getElementsByTagName('tbody')[0];
+  body.innerHTML = '';
+  var selection = document.getElementById('staff_zpay_in_id');
+  selection.options.length = 1;
+  var inbounds = snapshot.inbounds || [];
+  for (var j = 0; j < inbounds.length; j++) {
+    var row = body.insertRow(-1);
+    row.insertCell(0).innerHTML = inbounds[j].sender_name;
+    row.insertCell(1).innerHTML = '$' + inbounds[j].amount_usd;
+    row.insertCell(2).innerHTML = inbounds[j].status;
+    row.insertCell(3).innerHTML = inbounds[j].e2e_masked;
+    var option = document.createElement('OPTION');
+    option.value = inbounds[j].inbound_id;
+    option.innerHTML = inbounds[j].status + ' $' + inbounds[j].amount_usd;
+    selection.options.add(option);
+  }
+}
+
+function postStaffZPayIn(path, payload) {
+  payload.userid = userid;
+  fetch(homeURL + path, {
+    method: 'post',
+    body: JSON.stringify(payload),
+    headers: { 'Content-type': 'application/json' }
+  }).then(function(response) {
+    return response.json().then(function(body) {
+      var result = document.getElementById('staff_zpay_in_result');
       if (!response.ok) {
         if (result) { result.innerHTML = (body && (body.message || body.error)) || 'Failed'; }
         return;
@@ -877,6 +940,7 @@ $(document).ready(function() {
       $('#cust_accounts_tbl').hide();
       $('#staff_linked_card').hide();
       $('#staff_wire_card').hide();
+      $('#staff_zpay_in_card').hide();
     });
     $('#staff_la_force_btn').on('click', function(){
       if($('#staff_la_link_id').val() == 'select'){ window.alert('Select a pending link.'); return; }
@@ -917,6 +981,39 @@ $(document).ready(function() {
     $('#staff_wire_recall_btn').on('click', function(){
       if($('#staff_wire_id').val() == 'select'){ window.alert('Select a wire.'); return; }
       postStaffWire('recallWire', { wire_id: $('#staff_wire_id').val() });
+    });
+    $('#staff_zpay_in_ingest_btn').on('click', function(){
+      postStaffZPayIn('ingestZPayIn', {
+        e2e: $('#staff_zpay_in_e2e').val(),
+        amount: $('#staff_zpay_in_amount').val(),
+        proxy: $('#staff_zpay_in_proxy').val(),
+        proxy_type: $('#staff_zpay_in_proxy_type').val(),
+        sender_name: 'Chase Treasury',
+        recv_bank: '211370',
+        send_bank: '021000',
+        send_uid: '1234567890',
+        rail: 'inst'
+      });
+    });
+    $('#staff_zpay_in_override_btn').on('click', function(){
+      if($('#staff_zpay_in_id').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postStaffZPayIn('overrideZPayInOfac', { inbound_id: $('#staff_zpay_in_id').val() });
+    });
+    $('#staff_zpay_in_payee_btn').on('click', function(){
+      if($('#staff_zpay_in_id').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postStaffZPayIn('overrideZPayInPayee', { inbound_id: $('#staff_zpay_in_id').val() });
+    });
+    $('#staff_zpay_in_release_btn').on('click', function(){
+      if($('#staff_zpay_in_id').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postStaffZPayIn('releaseZPayIn', { inbound_id: $('#staff_zpay_in_id').val() });
+    });
+    $('#staff_zpay_in_reject_btn').on('click', function(){
+      if($('#staff_zpay_in_id').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postStaffZPayIn('rejectZPayIn', { inbound_id: $('#staff_zpay_in_id').val() });
+    });
+    $('#staff_zpay_in_return_btn').on('click', function(){
+      if($('#staff_zpay_in_id').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postStaffZPayIn('returnZPayIn', { inbound_id: $('#staff_zpay_in_id').val() });
     });
     $('#approve_req_btn').on('click', function(){
       if($('#customer_req_id').val() == 'select'){
