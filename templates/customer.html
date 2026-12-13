@@ -111,6 +111,15 @@
         </button>
 
         <button type="button" class="btn btn-primary btn-block"
+        id="check21_menu">
+        <span class="glyphicon glyphicon-picture gi-3x"
+        style="color: white" aria-hidden="true">
+        </span>
+        <br />
+        Check21
+        </button>
+
+        <button type="button" class="btn btn-primary btn-block"
         id="service_requests_menu">
         <span class="glyphicon glyphicon-edit gi-3x"
         style="color: white" aria-hidden="true">
@@ -351,6 +360,80 @@
           </table>
           <select id="wire_open_select" style="height:30px;margin-right:5px;">
             <option value="select">Select open wire</option>
+          </select>
+        </div>
+        <div id="check21_pane" style="display:none;">
+          <p id="check21_summary" style="color:white;">Active: 0 &middot; open: 0 &middot; YTD sent: $0.00 &middot; fees: $0.00</p>
+          <p id="check21_clock" style="color:white;">Same-Day 24/7 &middot; Next-Day 16:00 ET &middot; Large ECE 18:00 ET</p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="check21_bene_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Payee</th>
+                <th>Endpoint</th>
+                <th>MICR</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <h5 style="color:white;">Add a Check21 payee</h5>
+          <input type="text" id="check21_nickname" placeholder="Nickname" style="height:30px;width:140px;margin-right:5px;">
+          <input type="text" id="check21_legal_name" placeholder="Legal name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="check21_payee_name" placeholder="Payee name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="check21_bank_code" placeholder="Endpoint 021000" maxlength="6" style="height:30px;width:130px;margin-right:5px;">
+          <input type="text" id="check21_account_number" placeholder="MICR on-us" style="height:30px;width:120px;margin-right:5px;">
+          <input type="text" id="check21_serial" placeholder="Serial" maxlength="10" style="height:30px;width:90px;margin-right:5px;">
+          <select id="check21_default_account" style="height:30px;margin-right:5px;">
+            <option value="select">Internal account</option>
+          </select>
+          <select id="check21_proxy_type" style="height:30px;margin-right:5px;">
+            <option value="phone">Phone</option>
+            <option value="email">Email</option>
+            <option value="aba">ABA</option>
+            <option value="micr">MICR</option>
+          </select>
+          <input type="text" id="check21_proxy" placeholder="Phone / email / ABA" style="height:30px;width:180px;margin-right:5px;">
+          <button type="button" id="check21_add_btn" class="btn btn-primary">Add payee</button>
+          <h5 style="color:white;">Send Check21 Same-Day / Next-Day / Large ECE</h5>
+          <select id="check21_bene_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select payee</option>
+          </select>
+          <input type="text" id="check21_amount" placeholder="Amount" style="height:30px;width:100px;margin-right:5px;">
+          <select id="check21_rail" style="height:30px;margin-right:5px;">
+            <option value="inst">Same-Day</option>
+            <option value="std">Next-Day</option>
+            <option value="fst">Large ECE</option>
+          </select>
+          <select id="check21_purpose" style="height:30px;margin-right:5px;">
+            <option value="family">Family</option>
+            <option value="goods">Goods</option>
+            <option value="payroll">Payroll</option>
+            <option value="rent">Rent</option>
+            <option value="other">Other</option>
+          </select>
+          <input type="text" id="check21_memo" placeholder="Memo" style="height:30px;width:140px;margin-right:5px;">
+          <button type="button" id="check21_preview_btn" class="btn btn-primary">Preview</button>
+          <button type="button" id="check21_send_btn" class="btn btn-primary">Send</button>
+          <button type="button" id="check21_cancel_btn" class="btn btn-primary">Cancel open</button>
+          <button type="button" id="check21_pause_btn" class="btn btn-primary">Pause</button>
+          <button type="button" id="check21_resume_btn" class="btn btn-primary">Resume</button>
+          <button type="button" id="check21_archive_btn" class="btn btn-primary">Archive</button>
+          <p id="check21_result" style="color:yellow;margin-top:10px;"></p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="check21_history_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Amount</th>
+                <th>USD</th>
+                <th>Status</th>
+                <th>E2E</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <select id="check21_open_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select open Check21</option>
           </select>
         </div>
         <div id="account_details_pane" style="display:none;">
