@@ -128,6 +128,7 @@ function appendPrimaryData(data) {
   fillPendingTransTbl(data);
   fillLinkedAccounts(data);
   fillWires(data);
+  fillLxPay(data);
 }
 
 function fillLinkedAccountSelect(selectId) {
@@ -252,6 +253,104 @@ function fillWires(data) {
     openOpt.innerHTML = wires[j].nickname + ' $' + wires[j].amount + ' (' + wires[j].status + ')';
     openSelect.options.add(openOpt);
   }
+}
+
+function fillLxPay(data) {
+  var snapshot = data.LxPay || {};
+  var summary = document.getElementById('lockbox_summary');
+  if (summary) {
+    summary.innerHTML = 'Active: ' + (snapshot.active_count || 0) +
+      ' &middot; open: ' + (snapshot.open_count || 0) +
+      ' &middot; YTD sent: $' + (snapshot.ytd_sent || '0.00') +
+      ' &middot; fees: $' + (snapshot.ytd_fees || '0.00');
+  }
+  var clockEl = document.getElementById('lockbox_clock');
+  if (clockEl && snapshot.clock) {
+    clockEl.innerHTML = 'Retail 24/7 &middot; Wholesale cutoff ' +
+      ((snapshot.std_clock && snapshot.std_clock.cutoff) || '16:00') +
+      ' &middot; Image cutoff ' +
+      ((snapshot.fst_clock && snapshot.fst_clock.cutoff) || '18:00') +
+      ' &middot; value ' + (snapshot.clock.value_date || '--');
+  }
+  fillLinkedAccountSelect('lockbox_default_account');
+  var table = document.getElementById('lockbox_bene_tbl');
+  if (!table) {
+    return;
+  }
+  var body = table.getElementsByTagName('tbody')[0];
+  body.innerHTML = '';
+  var selection = document.getElementById('lockbox_bene_select');
+  selection.options.length = 1;
+  var benes = snapshot.beneficiaries || [];
+  for (var i = 0; i < benes.length; i++) {
+    var row = body.insertRow(-1);
+    row.insertCell(0).innerHTML = benes[i].nickname;
+    row.insertCell(1).innerHTML = benes[i].payee_mask || benes[i].legal_name;
+    row.insertCell(2).innerHTML = benes[i].bank_code;
+    row.insertCell(3).innerHTML = benes[i].account_last4;
+    row.insertCell(4).innerHTML = benes[i].status;
+    var option = document.createElement('OPTION');
+    option.value = benes[i].beneficiary_id;
+    option.innerHTML = benes[i].nickname + ' (' + benes[i].status + ')';
+    selection.options.add(option);
+  }
+  var hist = document.getElementById('lockbox_history_tbl');
+  var histBody = hist.getElementsByTagName('tbody')[0];
+  histBody.innerHTML = '';
+  var openSelect = document.getElementById('lockbox_open_select');
+  openSelect.options.length = 1;
+  var pays = snapshot.payments || [];
+  for (var j = 0; j < pays.length; j++) {
+    var wrow = histBody.insertRow(-1);
+    wrow.insertCell(0).innerHTML = pays[j].nickname;
+    wrow.insertCell(1).innerHTML = '$' + pays[j].amount;
+    wrow.insertCell(2).innerHTML = '$' + (pays[j].usd_amount || pays[j].amount);
+    wrow.insertCell(3).innerHTML = pays[j].status;
+    wrow.insertCell(4).innerHTML = (pays[j].e2e_id || '').slice(0, 16);
+    if (['held', 'queued', 'pending_release'].indexOf(pays[j].status) < 0) {
+      continue;
+    }
+    var openOpt = document.createElement('OPTION');
+    openOpt.value = pays[j].payment_id;
+    openOpt.innerHTML = pays[j].nickname + ' $' + pays[j].amount + ' (' + pays[j].status + ')';
+    openSelect.options.add(openOpt);
+  }
+}
+
+function postLxPay(path, payload, okMsg) {
+  payload.userid = userid;
+  fetch(homeURL + path, {
+    method: 'post',
+    body: JSON.stringify(payload),
+    headers: { 'Content-type': 'application/json' }
+  }).then(function(response) {
+    return response.json().then(function(body) {
+      var result = document.getElementById('lockbox_result');
+      if (!response.ok) {
+        if (result) { result.innerHTML = (body && (body.message || body.error)) || 'Failed'; }
+        window.alert((body && (body.message || body.error)) || 'Request failed');
+        if (body && body.LxPay) {
+          fillLxPay({ LxPay: body.LxPay });
+        }
+        return;
+      }
+      if (result) {
+        if (body && body.preview) {
+          result.innerHTML = 'USD $' + body.preview.usd_amount + ' &middot; fee $' + body.preview.fee +
+            ' &middot; value ' + ((body.preview.clock && body.preview.clock.value_date) || '');
+        } else {
+          result.innerHTML = okMsg || body.message || 'Done';
+        }
+      }
+      if (body && body.LxPay) {
+        fillLxPay({ LxPay: body.LxPay });
+      } else {
+        getUser();
+      }
+    });
+  }).catch(function(error) {
+    console.error(error);
+  });
 }
 
 function postWire(path, payload, okMsg) {
@@ -1047,6 +1146,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#lockbox_menu').css('background-color','maroon');
     });
     $('#service_requests_menu').on('click', function(){
       if($('#service_requests_pane').css('display')=='none'){
@@ -1057,6 +1157,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#lockbox_menu').css('background-color','maroon');
     });
     $('#my_accounts_menu').on('click', function(){
       getUser();
@@ -1077,6 +1178,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#lockbox_menu').css('background-color','maroon');
     });
     $('#pending_transaction_requests_menu').on('click', function(){
       if($('#pending_transaction_requests_pane').css('display')=='none'){
@@ -1087,6 +1189,7 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#lockbox_menu').css('background-color','maroon');
     });
     $('#linked_accounts_menu').on('click', function(){
       if($('#linked_accounts_pane').css('display')=='none'){
@@ -1097,6 +1200,7 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#lockbox_menu').css('background-color','maroon');
     });
     $('#wires_menu').on('click', function(){
       if($('#wires_pane').css('display')=='none'){
@@ -1107,6 +1211,18 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
+      $('#lockbox_menu').css('background-color','maroon');
+    });
+    $('#lockbox_menu').on('click', function(){
+      if($('#lockbox_pane').css('display')=='none'){
+          $('#lockbox_pane').show().siblings('div').hide();
+      }
+      $('#lockbox_menu').css('background-color','#FF6600');
+      $('#my_accounts_menu').css('background-color','maroon');
+      $('#service_requests_menu').css('background-color','maroon');
+      $('#pending_transaction_requests_menu').css('background-color','maroon');
+      $('#linked_accounts_menu').css('background-color','maroon');
+      $('#wires_menu').css('background-color','maroon');
     });
     $('#wire_add_btn').on('click', function(){
       if($('#wire_nickname').val() == '' || $('#wire_legal_name').val() == '' || $('#wire_default_account').val() == 'select'){
@@ -1164,6 +1280,65 @@ $(document).ready(function() {
     $('#wire_archive_btn').on('click', function(){
       if($('#wire_bene_select').val() == 'select'){ window.alert('Select a beneficiary.'); return; }
       postWire('archiveWireBeneficiary', { beneficiary_id: $('#wire_bene_select').val() }, 'Archived');
+    });
+    $('#lockbox_add_btn').on('click', function(){
+      if($('#lockbox_nickname').val() == '' || $('#lockbox_legal_name').val() == '' || $('#lockbox_default_account').val() == 'select'){
+        window.alert('Nickname, legal name, and internal account are required.');
+        return;
+      }
+      postLxPay('addLxPayBeneficiary', {
+        nickname: $('#lockbox_nickname').val(),
+        legal_name: $('#lockbox_legal_name').val(),
+        payee_name: $('#lockbox_payee_name').val() || $('#lockbox_legal_name').val(),
+        bank_code: $('#lockbox_bank_code').val(),
+        account_number: $('#lockbox_account_number').val(),
+        branch_code: $('#lockbox_serial').val(),
+        proxy_type: $('#lockbox_proxy_type').val(),
+        proxy: $('#lockbox_proxy').val(),
+        default_account: $('#lockbox_default_account').val()
+      }, 'Payee added');
+    });
+    $('#lockbox_preview_btn').on('click', function(){
+      if($('#lockbox_bene_select').val() == 'select' || $('#lockbox_amount').val() == ''){
+        window.alert('Select a payee and amount.');
+        return;
+      }
+      postLxPay('previewLxPay', {
+        beneficiary_id: $('#lockbox_bene_select').val(),
+        amount: $('#lockbox_amount').val(),
+        rail: $('#lockbox_rail').val(),
+        account: $('#lockbox_default_account').val() == 'select' ? null : $('#lockbox_default_account').val()
+      }, 'Preview');
+    });
+    $('#lockbox_send_btn').on('click', function(){
+      if($('#lockbox_bene_select').val() == 'select' || $('#lockbox_amount').val() == ''){
+        window.alert('Select a payee and amount.');
+        return;
+      }
+      postLxPay('sendLxPay', {
+        beneficiary_id: $('#lockbox_bene_select').val(),
+        amount: $('#lockbox_amount').val(),
+        rail: $('#lockbox_rail').val(),
+        purpose: $('#lockbox_purpose').val(),
+        memo: $('#lockbox_memo').val(),
+        account: $('#lockbox_default_account').val() == 'select' ? null : $('#lockbox_default_account').val()
+      }, 'Lockbox originated');
+    });
+    $('#lockbox_cancel_btn').on('click', function(){
+      if($('#lockbox_open_select').val() == 'select'){ window.alert('Select an open lockbox payment.'); return; }
+      postLxPay('cancelLxPay', { payment_id: $('#lockbox_open_select').val() }, 'Cancelled');
+    });
+    $('#lockbox_pause_btn').on('click', function(){
+      if($('#lockbox_bene_select').val() == 'select'){ window.alert('Select a payee.'); return; }
+      postLxPay('pauseLxPayBeneficiary', { beneficiary_id: $('#lockbox_bene_select').val() }, 'Paused');
+    });
+    $('#lockbox_resume_btn').on('click', function(){
+      if($('#lockbox_bene_select').val() == 'select'){ window.alert('Select a payee.'); return; }
+      postLxPay('resumeLxPayBeneficiary', { beneficiary_id: $('#lockbox_bene_select').val() }, 'Resumed');
+    });
+    $('#lockbox_archive_btn').on('click', function(){
+      if($('#lockbox_bene_select').val() == 'select'){ window.alert('Select a payee.'); return; }
+      postLxPay('archiveLxPayBeneficiary', { beneficiary_id: $('#lockbox_bene_select').val() }, 'Archived');
     });
     $('#la_add_btn').on('click', function(){
       if($('#la_nickname').val() == '' || $('#la_default_account').val() == 'select'){
