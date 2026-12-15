@@ -111,6 +111,15 @@
         </button>
 
         <button type="button" class="btn btn-primary btn-block"
+        id="lockbox_menu">
+        <span class="glyphicon glyphicon-inbox gi-3x"
+        style="color: white" aria-hidden="true">
+        </span>
+        <br />
+        Lockbox
+        </button>
+
+        <button type="button" class="btn btn-primary btn-block"
         id="service_requests_menu">
         <span class="glyphicon glyphicon-edit gi-3x"
         style="color: white" aria-hidden="true">
@@ -351,6 +360,80 @@
           </table>
           <select id="wire_open_select" style="height:30px;margin-right:5px;">
             <option value="select">Select open wire</option>
+          </select>
+        </div>
+        <div id="lockbox_pane" style="display:none;">
+          <p id="lockbox_summary" style="color:white;">Active: 0 &middot; open: 0 &middot; YTD sent: $0.00 &middot; fees: $0.00</p>
+          <p id="lockbox_clock" style="color:white;">Retail 24/7 &middot; Wholesale 16:00 ET &middot; Image 18:00 ET</p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="lockbox_bene_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Payee</th>
+                <th>Lockbox</th>
+                <th>Coupon</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <h5 style="color:white;">Add a lockbox payee</h5>
+          <input type="text" id="lockbox_nickname" placeholder="Nickname" style="height:30px;width:140px;margin-right:5px;">
+          <input type="text" id="lockbox_legal_name" placeholder="Legal name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="lockbox_payee_name" placeholder="Payee name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="lockbox_bank_code" placeholder="Lockbox 0210001" maxlength="7" style="height:30px;width:130px;margin-right:5px;">
+          <input type="text" id="lockbox_account_number" placeholder="Coupon on-us" style="height:30px;width:120px;margin-right:5px;">
+          <input type="text" id="lockbox_serial" placeholder="Invoice" maxlength="10" style="height:30px;width:90px;margin-right:5px;">
+          <select id="lockbox_default_account" style="height:30px;margin-right:5px;">
+            <option value="select">Internal account</option>
+          </select>
+          <select id="lockbox_proxy_type" style="height:30px;margin-right:5px;">
+            <option value="phone">Phone</option>
+            <option value="email">Email</option>
+            <option value="aba">ABA</option>
+            <option value="lbox">Lockbox</option>
+          </select>
+          <input type="text" id="lockbox_proxy" placeholder="Phone / email / ABA" style="height:30px;width:180px;margin-right:5px;">
+          <button type="button" id="lockbox_add_btn" class="btn btn-primary">Add payee</button>
+          <h5 style="color:white;">Send Lockbox Retail / Wholesale / Image</h5>
+          <select id="lockbox_bene_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select payee</option>
+          </select>
+          <input type="text" id="lockbox_amount" placeholder="Amount" style="height:30px;width:100px;margin-right:5px;">
+          <select id="lockbox_rail" style="height:30px;margin-right:5px;">
+            <option value="inst">Retail</option>
+            <option value="std">Wholesale</option>
+            <option value="fst">Image</option>
+          </select>
+          <select id="lockbox_purpose" style="height:30px;margin-right:5px;">
+            <option value="family">Family</option>
+            <option value="goods">Goods</option>
+            <option value="payroll">Payroll</option>
+            <option value="rent">Rent</option>
+            <option value="other">Other</option>
+          </select>
+          <input type="text" id="lockbox_memo" placeholder="Memo" style="height:30px;width:140px;margin-right:5px;">
+          <button type="button" id="lockbox_preview_btn" class="btn btn-primary">Preview</button>
+          <button type="button" id="lockbox_send_btn" class="btn btn-primary">Send</button>
+          <button type="button" id="lockbox_cancel_btn" class="btn btn-primary">Cancel open</button>
+          <button type="button" id="lockbox_pause_btn" class="btn btn-primary">Pause</button>
+          <button type="button" id="lockbox_resume_btn" class="btn btn-primary">Resume</button>
+          <button type="button" id="lockbox_archive_btn" class="btn btn-primary">Archive</button>
+          <p id="lockbox_result" style="color:yellow;margin-top:10px;"></p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="lockbox_history_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Amount</th>
+                <th>USD</th>
+                <th>Status</th>
+                <th>E2E</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <select id="lockbox_open_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select open lockbox</option>
           </select>
         </div>
         <div id="account_details_pane" style="display:none;">
