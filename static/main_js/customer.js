@@ -128,6 +128,7 @@ function appendPrimaryData(data) {
   fillPendingTransTbl(data);
   fillLinkedAccounts(data);
   fillWires(data);
+  fillPxPayIn(data);
 }
 
 function fillLinkedAccountSelect(selectId) {
@@ -281,6 +282,92 @@ function postWire(path, payload, okMsg) {
       }
       if (body && body.Wires) {
         fillWires({ Wires: body.Wires });
+      } else {
+        getUser();
+      }
+    });
+  }).catch(function(error) {
+    console.error(error);
+  });
+}
+
+function fillPxPayIn(data) {
+  var snapshot = data.PxPayIn || {};
+  var summary = document.getElementById('pxpay_in_summary');
+  if (summary) {
+    summary.innerHTML = 'Active keys: ' + (snapshot.active_keys || 0) +
+      ' &middot; open: ' + (snapshot.open_count || 0) +
+      ' &middot; YTD received: $' + (snapshot.ytd_received || '0.00');
+  }
+  var clockEl = document.getElementById('pxpay_in_clock');
+  if (clockEl && snapshot.clock) {
+    clockEl.innerHTML = 'Cutoff ' + (snapshot.clock.cutoff || '24/7') +
+      ' &middot; value date ' + (snapshot.clock.value_date || '--') +
+      (snapshot.clock.after_cutoff ? ' &middot; after cutoff' : '');
+  }
+  fillLinkedAccountSelect('pxpay_in_account');
+  var table = document.getElementById('pxpay_in_key_tbl');
+  if (!table) {
+    return;
+  }
+  var body = table.getElementsByTagName('tbody')[0];
+  body.innerHTML = '';
+  var selection = document.getElementById('pxpay_in_key_select');
+  selection.options.length = 1;
+  var keys = snapshot.keys || [];
+  for (var i = 0; i < keys.length; i++) {
+    var row = body.insertRow(-1);
+    row.insertCell(0).innerHTML = keys[i].nickname;
+    row.insertCell(1).innerHTML = keys[i].proxy_type;
+    row.insertCell(2).innerHTML = keys[i].proxy_masked;
+    row.insertCell(3).innerHTML = keys[i].account_last4;
+    row.insertCell(4).innerHTML = keys[i].status;
+    var option = document.createElement('OPTION');
+    option.value = keys[i].key_id;
+    option.innerHTML = keys[i].nickname + ' (' + keys[i].status + ')';
+    selection.options.add(option);
+  }
+  var hist = document.getElementById('pxpay_in_tbl');
+  var histBody = hist.getElementsByTagName('tbody')[0];
+  histBody.innerHTML = '';
+  var openSelectIn = document.getElementById('pxpay_in_open_select');
+  openSelectIn.options.length = 1;
+  var inbounds = snapshot.inbounds || [];
+  for (var j = 0; j < inbounds.length; j++) {
+    var wrow = histBody.insertRow(-1);
+    wrow.insertCell(0).innerHTML = inbounds[j].sender_name;
+    wrow.insertCell(1).innerHTML = '$' + inbounds[j].amount_instructed;
+    wrow.insertCell(2).innerHTML = '$' + inbounds[j].amount_usd;
+    wrow.insertCell(3).innerHTML = inbounds[j].rail;
+    wrow.insertCell(4).innerHTML = inbounds[j].status;
+    wrow.insertCell(5).innerHTML = inbounds[j].e2e_masked;
+    var openOpt = document.createElement('OPTION');
+    openOpt.value = inbounds[j].inbound_id;
+    openOpt.innerHTML = inbounds[j].status + ' $' + inbounds[j].amount_instructed;
+    openSelectIn.options.add(openOpt);
+  }
+}
+
+function postPxPayIn(path, payload, okMsg) {
+  payload.userid = userid;
+  fetch(homeURL + path, {
+    method: 'post',
+    body: JSON.stringify(payload),
+    headers: { 'Content-type': 'application/json' }
+  }).then(function(response) {
+    return response.json().then(function(body) {
+      var result = document.getElementById('pxpay_in_result');
+      if (!response.ok) {
+        if (result) { result.innerHTML = (body && (body.message || body.error)) || 'Failed'; }
+        window.alert((body && (body.message || body.error)) || 'Request failed');
+        if (body && body.PxPayIn) {
+          fillPxPayIn({ PxPayIn: body.PxPayIn });
+        }
+        return;
+      }
+      if (result) { result.innerHTML = okMsg || body.message || 'Done'; }
+      if (body && body.PxPayIn) {
+        fillPxPayIn({ PxPayIn: body.PxPayIn });
       } else {
         getUser();
       }
@@ -1047,6 +1134,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#pxpay_in_menu').css('background-color','maroon');
     });
     $('#service_requests_menu').on('click', function(){
       if($('#service_requests_pane').css('display')=='none'){
@@ -1057,6 +1145,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#pxpay_in_menu').css('background-color','maroon');
     });
     $('#my_accounts_menu').on('click', function(){
       getUser();
@@ -1077,6 +1166,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#pxpay_in_menu').css('background-color','maroon');
     });
     $('#pending_transaction_requests_menu').on('click', function(){
       if($('#pending_transaction_requests_pane').css('display')=='none'){
@@ -1087,6 +1177,7 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#pxpay_in_menu').css('background-color','maroon');
     });
     $('#linked_accounts_menu').on('click', function(){
       if($('#linked_accounts_pane').css('display')=='none'){
@@ -1097,6 +1188,7 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#pxpay_in_menu').css('background-color','maroon');
     });
     $('#wires_menu').on('click', function(){
       if($('#wires_pane').css('display')=='none'){
@@ -1107,6 +1199,59 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
+      $('#pxpay_in_menu').css('background-color','maroon');
+    });
+    $('#pxpay_in_menu').on('click', function(){
+      if($('#pxpay_in_pane').css('display')=='none'){
+          $('#pxpay_in_pane').show().siblings('div').hide();
+      }
+      $('#pxpay_in_menu').css('background-color','#FF6600');
+      $('#my_accounts_menu').css('background-color','maroon');
+      $('#service_requests_menu').css('background-color','maroon');
+      $('#pending_transaction_requests_menu').css('background-color','maroon');
+      $('#linked_accounts_menu').css('background-color','maroon');
+      $('#wires_menu').css('background-color','maroon');
+    });
+    $('#pxpay_in_add_btn').on('click', function(){
+      if($('#pxpay_in_nickname').val() == '' || $('#pxpay_in_proxy').val() == '' || $('#pxpay_in_account').val() == 'select'){
+        window.alert('Nickname, proxy, and internal account are required.');
+        return;
+      }
+      postPxPayIn('addPxPayRecvKey', {
+        nickname: $('#pxpay_in_nickname').val(),
+        proxy_type: $('#pxpay_in_proxy_type').val(),
+        proxy: $('#pxpay_in_proxy').val(),
+        destination_account: $('#pxpay_in_account').val()
+      }, 'Enrolled');
+    });
+    $('#pxpay_in_pause_btn').on('click', function(){
+      if($('#pxpay_in_key_select').val() == 'select'){ window.alert('Select a proxy.'); return; }
+      postPxPayIn('pausePxPayRecvKey', { key_id: $('#pxpay_in_key_select').val() }, 'Paused');
+    });
+    $('#pxpay_in_resume_btn').on('click', function(){
+      if($('#pxpay_in_key_select').val() == 'select'){ window.alert('Select a proxy.'); return; }
+      postPxPayIn('resumePxPayRecvKey', { key_id: $('#pxpay_in_key_select').val() }, 'Resumed');
+    });
+    $('#pxpay_in_cancel_btn').on('click', function(){
+      if($('#pxpay_in_key_select').val() == 'select'){ window.alert('Select a proxy.'); return; }
+      postPxPayIn('cancelPxPayRecvKey', { key_id: $('#pxpay_in_key_select').val() }, 'Cancelled');
+    });
+    $('#pxpay_in_claim_btn').on('click', function(){
+      if($('#pxpay_in_proxy').val() == '' || $('#pxpay_in_account').val() == 'select'){
+        window.alert('Proxy and internal account are required.');
+        return;
+      }
+      postPxPayIn('claimPxPayIn', {
+        proxy_type: $('#pxpay_in_proxy_type').val(),
+        proxy: $('#pxpay_in_proxy').val(),
+        destination_account: $('#pxpay_in_account').val(),
+        nickname: $('#pxpay_in_nickname').val() || 'Claimed proxy',
+        inbound_id: $('#pxpay_in_open_select').val() == 'select' ? '' : $('#pxpay_in_open_select').val()
+      }, 'Claimed');
+    });
+    $('#pxpay_in_return_btn').on('click', function(){
+      if($('#pxpay_in_open_select').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postPxPayIn('requestPxPayInReturn', { inbound_id: $('#pxpay_in_open_select').val() }, 'Return requested');
     });
     $('#wire_add_btn').on('click', function(){
       if($('#wire_nickname').val() == '' || $('#wire_legal_name').val() == '' || $('#wire_default_account').val() == 'select'){
