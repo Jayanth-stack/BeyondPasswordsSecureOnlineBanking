@@ -239,6 +239,19 @@ class SessionAuthRegressionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.get_json()["message"], "Insufficient permissions")
 
+    @patch("app.Employee")
+    def test_approve_update_info_allows_admin_usertype(self, employee_cls):
+        employee_cls.return_value.approve_update_info.return_value = "Customer Updated"
+        self._login_admin_session("admin1")
+
+        response = self.client.post(
+            "/approveUpdateInfo",
+            json={"userid": "admin1", "update_req_no": 7},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        employee_cls.return_value.approve_update_info.assert_called_once_with("admin1", 7)
+
 
 class TransactionOwnershipQueryTests(unittest.TestCase):
     def setUp(self):
