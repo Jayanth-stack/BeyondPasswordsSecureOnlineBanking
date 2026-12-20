@@ -550,7 +550,7 @@ class Employee:
 
     def approve_update_info(self, userid, update_req_no):
         tier = self.get_employee_tier(userid)
-        if tier !=2:
+        if tier < 2:
             return 'Not authorized to update customer'
         tier2_id = self.getTier2_emp()
         query = """
