@@ -79,14 +79,25 @@ class ApprovalAndMfaRouteTests(unittest.TestCase):
             emp.get_fromAccount_of_transaction.return_value = 10
             emp.get_toAccount_of_transaction.return_value = 20
             emp.get_transaction_status.return_value = 1
-            customers_cls.return_value.fund_transfers.return_value = {"amount": 1000}
+            customers_cls.return_value.owns_pending_transaction.return_value = True
+            customers_cls.return_value.fund_transfers.return_value = {
+                "amount": 1000,
+                "signature": "deadbeef",
+            }
             response = self.client.post(
                 "/approveRequest",
                 json={"customer_id": "cust1", "transaction_no": 8},
             )
         self.assertEqual(response.status_code, 200)
         emp.transfer_transaction_to_tier2.assert_not_called()
+        customers_cls.return_value.owns_pending_transaction.assert_called_once_with(
+            "cust1", 8
+        )
         customers_cls.return_value.fund_transfers.assert_called_once_with(10, 20, 1000, 8)
+        # fund_transfers returns a signed receipt dict, not "done"; jsonify must
+        # keep it as message so the client can verify the HMAC.
+        self.assertEqual(response.get_json()["message"]["signature"], "deadbeef")
+        self.assertEqual(response.get_json()["message"]["amount"], 1000)
 
     def test_deny_request_requires_body_and_fields(self):
         self.assertEqual(self.client.post("/denyRequest", json={}).status_code, 400)

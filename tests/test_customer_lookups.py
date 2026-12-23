@@ -1,7 +1,6 @@
 """Customer lookup/history/appointment helpers used by dashboards and money queues."""
 import importlib
 import unittest
-from unittest.mock import patch
 
 import tests  # noqa: F401
 
@@ -22,24 +21,73 @@ class CustomerLookupTests(unittest.TestCase):
         self.cursor.fetchall.side_effect = None
         self.cursor.fetchone.side_effect = None
         self.cursor.fetchall.return_value = []
+        self.db.commit.side_effect = None
+        self.db.rollback.side_effect = None
 
-    def test_credit_overdraft_on_pending_txn_denies_request(self):
+    def tearDown(self):
+        self.db.commit.side_effect = None
+        self.db.rollback.side_effect = None
+
+    def test_credit_overdraft_on_pending_txn_cancels_pending(self):
+        # 20f580d: overdraft on a live request closes it via _cancel_pending_transaction
+        # (parameterized, status=1 only) — not deny_funds_requested, which now requires
+        # an approver id and would TypeError here.
         customer = self.Customers()
-        # receiver active, deposit=0, sender credit over limit
         self.cursor.fetchall.side_effect = [[(1,)], [(0,)], [(0.0, 1, "credit")]]
-        with patch.object(customer, "deny_funds_requested") as deny:
-            self.assertEqual(
-                customer.fund_transfers(10, 20, 5001.0, transaction_no=55),
-                "Insufficient Balance in Credit Card",
+        self.assertEqual(
+            customer.fund_transfers(10, 20, 5001.0, transaction_no=55),
+            "Insufficient Balance in Credit Card",
+        )
+        cancel = [
+            call.args
+            for call in self.cursor.execute.call_args_list
+            if len(call.args) > 1 and call.args[1] == (55,)
+        ]
+        self.assertEqual(len(cancel), 1)
+        sql = cancel[0][0]
+        self.assertIn("Request Denied", sql)
+        self.assertIn("status = 1", sql)
+        self.assertIn("transaction_no = %s", sql)
+        self.assertNotIn("approver1_id", sql)
+
+    def test_credit_overdraft_without_pending_txn_does_not_cancel(self):
+        customer = self.Customers()
+        self.cursor.fetchall.side_effect = [[(1,)], [(0,)], [(0.0, 1, "credit")]]
+        customer.fund_transfers(10, 20, 5001.0)
+        self.assertFalse(
+            any(
+                len(call.args) > 1 and "Request Denied" in str(call.args[0])
+                for call in self.cursor.execute.call_args_list
             )
-            deny.assert_called_once_with(55)
+        )
 
-    def test_credit_overdraft_without_pending_txn_does_not_deny(self):
+    def test_checking_nsf_on_pending_txn_leaves_request_open(self):
+        # Only the credit-overdraft branch cancels. Checking NSF keeps status=1 so
+        # the queue item can be retried — a revert that starts denying every NSF
+        # would silently drop customer requests.
+        customer = self.Customers()
+        self.cursor.fetchall.side_effect = [[(1,)], [(0,)], [(50.0, 1, "checkin")]]
+        self.assertEqual(
+            customer.fund_transfers(10, 20, 100.0, transaction_no=55),
+            "Insufficient Balance",
+        )
+        self.assertFalse(
+            any(
+                len(call.args) > 1 and call.args[1] == (55,)
+                for call in self.cursor.execute.call_args_list
+            )
+        )
+
+    def test_cancel_pending_transaction_commit_failure_does_not_change_nsf_result(self):
         customer = self.Customers()
         self.cursor.fetchall.side_effect = [[(1,)], [(0,)], [(0.0, 1, "credit")]]
-        with patch.object(customer, "deny_funds_requested") as deny:
-            customer.fund_transfers(10, 20, 5001.0)
-            deny.assert_not_called()
+        # fund_transfers does an early commit, then cancel commits again.
+        self.db.commit.side_effect = [None, RuntimeError("disk full")]
+        self.assertEqual(
+            customer.fund_transfers(10, 20, 5001.0, transaction_no=55),
+            "Insufficient Balance in Credit Card",
+        )
+        self.db.rollback.assert_called()
 
     def test_make_appointment_inserts_open_row(self):
         self.assertEqual(
