@@ -128,6 +128,7 @@ function appendPrimaryData(data) {
   fillPendingTransTbl(data);
   fillLinkedAccounts(data);
   fillWires(data);
+  fillInstaPayIn(data);
 }
 
 function fillLinkedAccountSelect(selectId) {
@@ -252,6 +253,94 @@ function fillWires(data) {
     openOpt.innerHTML = wires[j].nickname + ' $' + wires[j].amount + ' (' + wires[j].status + ')';
     openSelect.options.add(openOpt);
   }
+}
+
+function fillInstaPayIn(data) {
+  var snapshot = data.InstaPayIn || {};
+  var summary = document.getElementById('ip_in_summary');
+  if (summary) {
+    summary.innerHTML = 'Active keys: ' + (snapshot.active_keys || 0) +
+      ' &middot; open: ' + (snapshot.open_count || 0) +
+      ' &middot; YTD received: $' + (snapshot.ytd_received || '0.00');
+  }
+  var clockEl = document.getElementById('ip_in_clock');
+  if (clockEl && snapshot.clock) {
+    clockEl.innerHTML = 'InstaPay 24/7 &middot; PESONet 09:00-15:30 PHT &middot; PhilPaSS 09:00-17:00 PHT' +
+      ' &middot; value ' + (snapshot.clock.value_date || '--');
+  }
+  fillLinkedAccountSelect('ip_in_account');
+  var table = document.getElementById('ip_in_key_tbl');
+  if (!table) {
+    return;
+  }
+  var body = table.getElementsByTagName('tbody')[0];
+  body.innerHTML = '';
+  var selection = document.getElementById('ip_in_key_select');
+  selection.options.length = 1;
+  var keys = snapshot.keys || [];
+  for (var i = 0; i < keys.length; i++) {
+    var row = body.insertRow(-1);
+    row.insertCell(0).innerHTML = keys[i].nickname;
+    row.insertCell(1).innerHTML = keys[i].proxy_masked;
+    row.insertCell(2).innerHTML = keys[i].account_last4;
+    row.insertCell(3).innerHTML = keys[i].status;
+    var option = document.createElement('OPTION');
+    option.value = keys[i].key_id;
+    option.innerHTML = keys[i].nickname + ' (' + keys[i].status + ')';
+    selection.options.add(option);
+  }
+  var hist = document.getElementById('ip_in_tbl');
+  var histBody = hist.getElementsByTagName('tbody')[0];
+  histBody.innerHTML = '';
+  var openSelectIn = document.getElementById('ip_in_open_select');
+  openSelectIn.options.length = 1;
+  var inbounds = snapshot.inbounds || [];
+  for (var j = 0; j < inbounds.length; j++) {
+    var irow = histBody.insertRow(-1);
+    irow.insertCell(0).innerHTML = inbounds[j].sender_name;
+    irow.insertCell(1).innerHTML = inbounds[j].amount_instructed + ' ' + (inbounds[j].currency || 'PHP');
+    irow.insertCell(2).innerHTML = '$' + inbounds[j].amount_usd;
+    irow.insertCell(3).innerHTML = inbounds[j].rail;
+    irow.insertCell(4).innerHTML = inbounds[j].status;
+    if (['unmatched', 'held', 'queued', 'pending_release', 'posted'].indexOf(inbounds[j].status) < 0) {
+      continue;
+    }
+    var openOpt = document.createElement('OPTION');
+    openOpt.value = inbounds[j].inbound_id;
+    openOpt.innerHTML = inbounds[j].sender_name + ' $' + inbounds[j].amount_usd + ' (' + inbounds[j].status + ')';
+    openSelectIn.options.add(openOpt);
+  }
+}
+
+function postInstaPayIn(path, payload, okMsg) {
+  payload.userid = userid;
+  fetch(homeURL + path, {
+    method: 'post',
+    body: JSON.stringify(payload),
+    headers: { 'Content-type': 'application/json' }
+  }).then(function(response) {
+    return response.json().then(function(body) {
+      var result = document.getElementById('ip_in_result');
+      if (!response.ok) {
+        if (result) { result.innerHTML = (body && (body.message || body.error)) || 'Failed'; }
+        window.alert((body && (body.message || body.error)) || 'Request failed');
+        if (body && body.InstaPayIn) {
+          fillInstaPayIn({ InstaPayIn: body.InstaPayIn });
+        }
+        return;
+      }
+      if (result) {
+        result.innerHTML = okMsg || body.message || 'Done';
+      }
+      if (body && body.InstaPayIn) {
+        fillInstaPayIn({ InstaPayIn: body.InstaPayIn });
+      } else {
+        getUser();
+      }
+    });
+  }).catch(function(error) {
+    console.error(error);
+  });
 }
 
 function postWire(path, payload, okMsg) {
@@ -1047,6 +1136,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#ip_in_menu').css('background-color','maroon');
     });
     $('#service_requests_menu').on('click', function(){
       if($('#service_requests_pane').css('display')=='none'){
@@ -1057,6 +1147,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#ip_in_menu').css('background-color','maroon');
     });
     $('#my_accounts_menu').on('click', function(){
       getUser();
@@ -1077,6 +1168,7 @@ $(document).ready(function() {
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#ip_in_menu').css('background-color','maroon');
     });
     $('#pending_transaction_requests_menu').on('click', function(){
       if($('#pending_transaction_requests_pane').css('display')=='none'){
@@ -1087,6 +1179,7 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#ip_in_menu').css('background-color','maroon');
     });
     $('#linked_accounts_menu').on('click', function(){
       if($('#linked_accounts_pane').css('display')=='none'){
@@ -1097,6 +1190,7 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#wires_menu').css('background-color','maroon');
+      $('#ip_in_menu').css('background-color','maroon');
     });
     $('#wires_menu').on('click', function(){
       if($('#wires_pane').css('display')=='none'){
@@ -1107,6 +1201,59 @@ $(document).ready(function() {
       $('#service_requests_menu').css('background-color','maroon');
       $('#pending_transaction_requests_menu').css('background-color','maroon');
       $('#linked_accounts_menu').css('background-color','maroon');
+      $('#ip_in_menu').css('background-color','maroon');
+    });
+    $('#ip_in_menu').on('click', function(){
+      if($('#ip_in_pane').css('display')=='none'){
+          $('#ip_in_pane').show().siblings('div').hide();
+      }
+      $('#ip_in_menu').css('background-color','#FF6600');
+      $('#my_accounts_menu').css('background-color','maroon');
+      $('#service_requests_menu').css('background-color','maroon');
+      $('#pending_transaction_requests_menu').css('background-color','maroon');
+      $('#linked_accounts_menu').css('background-color','maroon');
+      $('#wires_menu').css('background-color','maroon');
+    });
+    $('#ip_in_add_btn').on('click', function(){
+      if($('#ip_in_nickname').val() == '' || $('#ip_in_proxy').val() == '' || $('#ip_in_account').val() == 'select'){
+        window.alert('Nickname, proxy, and internal account are required.');
+        return;
+      }
+      postInstaPayIn('addInstaPayRecvKey', {
+        nickname: $('#ip_in_nickname').val(),
+        proxy_type: $('#ip_in_proxy_type').val(),
+        proxy: $('#ip_in_proxy').val(),
+        destination_account: $('#ip_in_account').val()
+      }, 'Enrolled');
+    });
+    $('#ip_in_pause_btn').on('click', function(){
+      if($('#ip_in_key_select').val() == 'select'){ window.alert('Select a proxy.'); return; }
+      postInstaPayIn('pauseInstaPayRecvKey', { key_id: $('#ip_in_key_select').val() }, 'Paused');
+    });
+    $('#ip_in_resume_btn').on('click', function(){
+      if($('#ip_in_key_select').val() == 'select'){ window.alert('Select a proxy.'); return; }
+      postInstaPayIn('resumeInstaPayRecvKey', { key_id: $('#ip_in_key_select').val() }, 'Resumed');
+    });
+    $('#ip_in_cancel_btn').on('click', function(){
+      if($('#ip_in_key_select').val() == 'select'){ window.alert('Select a proxy.'); return; }
+      postInstaPayIn('cancelInstaPayRecvKey', { key_id: $('#ip_in_key_select').val() }, 'Cancelled');
+    });
+    $('#ip_in_claim_btn').on('click', function(){
+      if($('#ip_in_proxy').val() == '' || $('#ip_in_account').val() == 'select'){
+        window.alert('Proxy and internal account are required.');
+        return;
+      }
+      postInstaPayIn('claimInstaPayIn', {
+        proxy_type: $('#ip_in_proxy_type').val(),
+        proxy: $('#ip_in_proxy').val(),
+        destination_account: $('#ip_in_account').val(),
+        nickname: $('#ip_in_nickname').val() || 'Claimed proxy',
+        inbound_id: $('#ip_in_open_select').val() == 'select' ? '' : $('#ip_in_open_select').val()
+      }, 'Claimed');
+    });
+    $('#ip_in_return_btn').on('click', function(){
+      if($('#ip_in_open_select').val() == 'select'){ window.alert('Select an inbound.'); return; }
+      postInstaPayIn('requestInstaPayInReturn', { inbound_id: $('#ip_in_open_select').val() }, 'Return requested');
     });
     $('#wire_add_btn').on('click', function(){
       if($('#wire_nickname').val() == '' || $('#wire_legal_name').val() == '' || $('#wire_default_account').val() == 'select'){
