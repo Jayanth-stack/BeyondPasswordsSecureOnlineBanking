@@ -111,6 +111,15 @@
         </button>
 
         <button type="button" class="btn btn-primary btn-block"
+        id="brpay_menu">
+        <span class="glyphicon glyphicon-flash gi-3x"
+        style="color: white" aria-hidden="true">
+        </span>
+        <br />
+        PIX
+        </button>
+
+        <button type="button" class="btn btn-primary btn-block"
         id="service_requests_menu">
         <span class="glyphicon glyphicon-edit gi-3x"
         style="color: white" aria-hidden="true">
@@ -351,6 +360,86 @@
           </table>
           <select id="wire_open_select" style="height:30px;margin-right:5px;">
             <option value="select">Select open wire</option>
+          </select>
+        </div>
+        <div id="brpay_pane" style="display:none;">
+          <p id="brpay_summary" style="color:white;">Active: 0 &middot; open: 0 &middot; YTD sent: R$0.00</p>
+          <p id="brpay_clock" style="color:white;">PIX 24/7 &middot; TED cutoff 16:00 BRT</p>
+          <table class="table table-hover table-bordered table-color fixed-header" id="brpay_bene_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Name</th>
+                <th>ISPB</th>
+                <th>Last4</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <hr>
+          <h5 style="color:white;">Add a PIX beneficiary</h5>
+          <input type="text" id="brpay_nickname" placeholder="Nickname" style="height:30px;width:140px;margin-right:5px;">
+          <input type="text" id="brpay_legal_name" placeholder="Legal name" style="height:30px;width:160px;margin-right:5px;">
+          <input type="text" id="brpay_portuguese_name" placeholder="Nome da conta" style="height:30px;width:180px;margin-right:5px;">
+          <input type="text" id="brpay_bank" placeholder="ISPB" maxlength="8" style="height:30px;width:110px;margin-right:5px;">
+          <input type="text" id="brpay_account_number" placeholder="Account no." style="height:30px;width:120px;margin-right:5px;">
+          <select id="brpay_default_account" style="height:30px;margin-right:5px;">
+            <option value="select">Internal account</option>
+          </select>
+          <br><br>
+          <select id="brpay_proxy_type" style="height:30px;margin-right:5px;">
+            <option value="">Bank + account</option>
+            <option value="phone">Mobile +55</option>
+            <option value="cpf">CPF</option>
+            <option value="email">Email</option>
+          </select>
+          <input type="text" id="brpay_proxy" placeholder="Proxy" style="height:30px;width:160px;margin-right:5px;">
+          <button type="button" id="brpay_add_btn" class="btn btn-primary">Add beneficiary</button>
+          <br><br>
+          <h5 style="color:white;">Send BRL</h5>
+          <select id="brpay_bene_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select beneficiary</option>
+          </select>
+          <input type="text" id="brpay_amount" placeholder="BRL amount" style="height:30px;width:110px;margin-right:5px;">
+          <select id="brpay_rail" style="height:30px;margin-right:5px;">
+            <option value="pix">PIX 24/7</option>
+            <option value="ted">TED</option>
+            <option value="str">STR</option>
+          </select>
+          <select id="brpay_purpose" style="height:30px;margin-right:5px;">
+            <option value="other">Other</option>
+            <option value="family">Family</option>
+            <option value="goods">Goods</option>
+            <option value="payroll">Payroll</option>
+            <option value="tax">Tax</option>
+            <option value="loan">Loan</option>
+            <option value="rent">Rent</option>
+          </select>
+          <input type="text" id="brpay_memo" placeholder="Memo" style="height:30px;width:140px;margin-right:5px;">
+          <button type="button" id="brpay_preview_btn" class="btn btn-primary">Preview</button>
+          <button type="button" id="brpay_send_btn" class="btn btn-primary">Send</button>
+          <button type="button" id="brpay_cancel_btn" class="btn btn-primary">Cancel open</button>
+          <button type="button" id="brpay_pause_btn" class="btn btn-primary">Pause</button>
+          <button type="button" id="brpay_resume_btn" class="btn btn-primary">Resume</button>
+          <button type="button" id="brpay_archive_btn" class="btn btn-primary">Archive</button>
+          <p id="brpay_result" style="color:yellow;margin-top:10px;"></p>
+          <hr>
+          <h5 style="color:white;">PIX history</h5>
+          <table class="table table-hover table-bordered table-color fixed-header" id="brpay_history_tbl">
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>BRL</th>
+                <th>USD</th>
+                <th>Status</th>
+                <th>E2E</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <select id="brpay_open_select" style="height:30px;margin-right:5px;">
+            <option value="select">Select open payment</option>
           </select>
         </div>
         <div id="account_details_pane" style="display:none;">
