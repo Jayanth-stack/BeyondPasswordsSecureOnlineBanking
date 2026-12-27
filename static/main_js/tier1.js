@@ -746,7 +746,7 @@ function changePassword(userid, oldPassword, newPassword) {
     flag : 1
   };
 
-  fetch(homeURL+'resetpPassword', {
+  fetch(homeURL+'resetPassword', {
     method : 'post',
     body : JSON.stringify(resetpwData),
     headers : {

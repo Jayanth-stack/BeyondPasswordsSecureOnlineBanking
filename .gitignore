@@ -1,7 +1,19 @@
 # Ignore env files
 .env
+env
 
-# Other common ignores (add if needed)
+# Local TLS certificates and runtime artifacts
+cert/
+flask_session/
+SystemLogs/*.log
+SystemLogs/*.sqlite
+SystemLogs/*.sqlite-wal
+SystemLogs/*.sqlite-shm
+SystemLogs/.link_secret
+SystemLogs/.wire_secret
+
+# Python / virtualenv / IDE
+.venv/
 venv/
 __pycache__/
 *.pyc
@@ -10,8 +22,3 @@ __pycache__/
 .Python
 *.log
 .idea/
-flask_session/
-SystemLogs/*.sqlite
-SystemLogs/*.sqlite-wal
-SystemLogs/*.sqlite-shm
-SystemLogs/.link_secret

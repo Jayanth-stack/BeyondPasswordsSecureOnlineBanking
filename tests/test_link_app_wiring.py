@@ -226,7 +226,8 @@ class LinkAppWiringTests(unittest.TestCase):
         )
         self.assertEqual(result, "Amount Debited")
         executed = " ".join(
-            str(call.args[0]) for call in customer_module.cursor.execute.call_args_list
+            f"{call.args[0]} {call.args[1] if len(call.args) > 1 else ''}"
+            for call in customer_module.cursor.execute.call_args_list
         )
         self.assertIn("ach to Chase", executed)
         customer_module.db.commit.side_effect = None

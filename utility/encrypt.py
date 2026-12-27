@@ -1,11 +1,14 @@
 import hashlib
+import os
 import bcrypt
 
 
 def encrypt_ssn(ssn):
-    salt = "784gz"
+    salt = os.getenv("SSN_SALT")
+    if not salt:
+        raise ValueError("SSN_SALT environment variable must be set")
     db_ssn = ssn + salt
-    h = hashlib.sha256(db_ssn.encode())
+    h = hashlib.sha256(db_ssn.encode("utf-8"))
     return h.hexdigest()
 
 

@@ -34,15 +34,29 @@ otpSet = {}
 
 app = Flask(__name__)
 
-app.secret_key = os.urandom(24)
+app.secret_key = os.getenv('SECRET_KEY') or os.urandom(24)
+
+_cookie_secure = os.getenv('SESSION_COOKIE_SECURE', 'true').lower() in ('1', 'true', 'yes')
+_redirect_scheme = 'https' if _cookie_secure else 'http'
+app.config['SESSION_COOKIE_SECURE'] = _cookie_secure
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 CORS(app)
 Bcrypt(app)
 
-account_sid = 'your Account_sid'
-auth_token = 'your Auth_token'
-client = Client(account_sid, auth_token)
-verify_sid = 'your verify_sid'
+_twilio_sid = os.getenv('TWILIO_ACCOUNT_SID')
+_twilio_token = os.getenv('TWILIO_AUTH_TOKEN')
+twilio_client = Client(_twilio_sid, _twilio_token) if (_twilio_sid and _twilio_token) else None
+verify_sid = os.getenv('TWILIO_VERIFY_SID')
+
+
+def _get_twilio_client():
+    return twilio_client
+
+
+def _redirect_to(endpoint):
+    return redirect(url_for(endpoint, _external=True, _scheme=_redirect_scheme))
 
 
 @app.route('/', methods=['GET'])
@@ -76,7 +90,7 @@ def get_verifyotp_dashboard_ui():
 
 
 ###############                   HANDLE FOR NEW REGISTER CUSTOMER             ###############
-@app.route('/registerCustomer', methods=['POST', 'GET'])
+@app.route('/registerCustomer', methods=['POST'])
 @cross_origin()
 def registerCustomer():
     values = request.get_json()
@@ -110,7 +124,7 @@ def registerCustomer():
             'message': 'Email already registered'
         }
         return jsonify(response), 400
-    if c.check_existing_email(values['ssn']):
+    if c.check_existing_ssn(values['ssn']):
         response = {
             'message': 'SSN already registered'
         }
@@ -119,13 +133,6 @@ def registerCustomer():
                                 values['phone'], values['email'], values['password'], values['ssn'], values['dob'], 1,
                                 values['address'])
     if temp == 1 and values['empid'] != 'None':
-        # emp = Employee()
-        # tier = emp.get_employee_tier(values['empid'])
-        # if tier !=2 :
-        #     response = {
-        #     'message' : 'Not authorized to create employee'
-        #     }
-        #     return jsonify(response), 200
         logging.info('New customer created: ' + values['userid'])
         response = {
             'message': 'Done'
@@ -135,7 +142,7 @@ def registerCustomer():
     if temp == 1:
         session[values['userid']] = values['userid']
         print('Redirecting to Customer dashboard')
-        return redirect(url_for('get_customer_dash_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_customer_dash_ui')
 
     response = {
         'message': 'Something Went wrong, Please try again later'
@@ -144,7 +151,7 @@ def registerCustomer():
 
 
 ###############                   HANDLE FOR NEW REGISTER EMPLOYEE             ###############
-@app.route('/registerEmployee', methods=['POST', 'GET'])
+@app.route('/registerEmployee', methods=['POST'])
 @cross_origin()
 def registerEmployee():
     values = request.get_json()
@@ -168,11 +175,9 @@ def registerEmployee():
     if emp.check_existing_email(values['email']):
         return jsonify({'message': 'Email already registered'}), 400
 
-    # Assuming you meant to check if the SSN is already registered with a different method, not check_existing_email
-    if emp.check_existing_ssn(values['ssn']):  # Replace 'check_existing_email' with the correct method for checking SSN
+    if emp.check_existing_ssn(values['ssn']):
         return jsonify({'message': 'SSN already registered'}), 400
 
-    # If none of the above conditions are met, proceed to create the employee.
     response = {
         'message': emp.create_employee(values['userid'], values['lastname'], values['midname'],
                                        values['firstname'], values['phone'], values['email'], values['password'],
@@ -182,11 +187,11 @@ def registerEmployee():
 
 
 ###############                   HANDLE FOR LOGIN (EMP + CUST)             ###############
-@app.route('/login', methods=['POST', 'GET'])
+@app.route('/login', methods=['POST'])
 @cross_origin()
 def login():
     values = request.get_json()
-    logging.debug('Login attempt: ' + str(values))
+    logging.debug('Login attempt userid=%s', (values or {}).get('userid'))
     if not values:
         return jsonify({'message': 'No data found'}), 400
 
@@ -200,37 +205,37 @@ def login():
 
     hashed_password = user.retrieve_hashed_password(values['userid'])
     if hashed_password and check_encrypted_password(values['password'], hashed_password):
-        session['userid'] = values['userid']
-        session['usertype'] = values['usertype']
-        if values['usertype'] != 'customer':
-            session['emp_tier'] = user.get_employee_tier(values['userid'])
-
         phone_number = user.retrieve_phone_number(values['userid'])
-        if phone_number:
-            try:
-                client.verify.v2.services(verify_sid).verifications.create(to=phone_number, channel='sms')
-                return redirect(url_for('get_verifyotp_dashboard_ui', _external=True, _scheme='http'))
-            except TwilioRestException as e:
-                return jsonify({'message': 'Failed to send OTP', 'error': str(e)}), 500
-        else:
+        if not phone_number:
             return jsonify({'message': 'No phone number available'}), 400
+        try:
+            twilio_client.verify.v2.services(verify_sid).verifications.create(to=phone_number, channel='sms')
+        except TwilioRestException as e:
+            return jsonify({'message': 'Failed to send OTP', 'error': str(e)}), 500
+
+        # Do not grant authenticated session keys until OTP verification succeeds.
+        session['pending_userid'] = values['userid']
+        session['pending_usertype'] = values['usertype']
+        if values['usertype'] != 'customer':
+            session['pending_emp_tier'] = user.get_employee_tier(values['userid'])
+        return _redirect_to('get_verifyotp_dashboard_ui')
     else:
         return jsonify({'message': 'Invalid credentials'}), 401
 
 
-@app.route('/verify-otp', methods=['POST', 'GET'])
+@app.route('/verify-otp', methods=['POST'])
 @cross_origin()
 def verify_otp():
-    logging.debug("Session at start of verify-otp: {}".format(session))
+    logging.debug("Session at start of verify-otp: pending_userid=%s", session.get('pending_userid'))
 
-    userid = session.get('userid')
-    usertype = session.get('usertype')
+    userid = session.get('pending_userid')
+    usertype = session.get('pending_usertype')
 
     if not userid or not usertype:
         return jsonify({"error": "Session expired or invalid"}), 401
 
     values = request.get_json()
-    otp_code = values.get('otp_code')
+    otp_code = (values or {}).get('otp_code')
     if not otp_code:
         return jsonify({"error": "OTP code is required"}), 400
 
@@ -240,24 +245,59 @@ def verify_otp():
 
     if phone_number:
         try:
-            result = client.verify.v2.services(verify_sid).verification_checks.create(to=phone_number, code=otp_code)
+            result = twilio_client.verify.v2.services(verify_sid).verification_checks.create(
+                to=phone_number, code=otp_code
+            )
             if result.status == "approved":
+                pending_tier = session.pop('pending_emp_tier', 1)
+                session.pop('pending_userid', None)
+                session.pop('pending_usertype', None)
+                session['userid'] = userid
+                session['usertype'] = usertype
+                session['mfa_verified'] = True
+                if usertype != 'customer':
+                    session['emp_tier'] = pending_tier
+
                 if usertype == 'customer':
                     redirect_url = 'get_customer_dash_ui'
                 else:
-                    # Assuming there's a common dashboard for all tiers, or specific ones per tier
-                    # Adjust this logic based on your actual routing structure for different tiers or admin
                     redirect_url = f'get_tier{session.get("emp_tier", 1)}_dashboard_ui'
                     if usertype == 'admin':
-                        # Redirect admins to a specific admin dashboard if exists, or use a common tier dashboard
-                        redirect_url = 'get_admin_dashboard_ui'  # Ensure this endpoint is defined in your application
-                return redirect(url_for(redirect_url, _external=True, _scheme='http'))
+                        redirect_url = 'get_admin_dashboard_ui'
+                return _redirect_to(redirect_url)
             else:
                 return jsonify({"error": "Invalid OTP"}), 401
         except TwilioRestException as e:
             return jsonify({"error": str(e)}), 500
     else:
         return jsonify({"error": "Phone number could not be retrieved"}), 400
+
+
+@app.route('/OTPAccess', methods=['POST'])
+@cross_origin()
+def otp_access():
+    values = request.get_json()
+    if not values:
+        return jsonify({'message': 'No data Found'}), 400
+
+    required = ['userid', 'otp']
+    if not all(key in values for key in required):
+        return jsonify({'message': 'Some data missing'}), 400
+
+    user = Customers() if values.get('requester', '') == 'Customer' else Employee()
+    phone_number = user.retrieve_phone_number(values['userid'])
+    if not phone_number:
+        return jsonify({'message': 'User ID not found'}), 404
+
+    try:
+        check = twilio_client.verify.v2.services(verify_sid).verification_checks.create(
+            to=phone_number, code=values['otp']
+        )
+        if check.status == "approved":
+            return jsonify({'message': 'verified'}), 200
+        return jsonify({'message': 'Invalid OTP'}), 401
+    except TwilioRestException as e:
+        return jsonify({'message': 'Failed to verify OTP', 'error': str(e)}), 500
 
 
 ###############                 HANDLE FOR FILL CUSTOMER DASH               ###############
@@ -312,13 +352,13 @@ def get_employee_data():
 
 
 ###############                 HANDLE to OPEN NEW ACCOUNT              ###############
-@app.route('/openNewAccount', methods=['POST', 'GET'])
+@app.route('/openNewAccount', methods=['POST'])
 @cross_origin()
 def open_new_account():
     # Ensure the user is logged in
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized attempt to access openNewAccount')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug(f'Data @openNewAccount: {values}')
@@ -340,7 +380,6 @@ def open_new_account():
     customer = Customers()
     # Allow customers to open accounts but ensure that account type is valid
     if session['usertype'] in ['customer', 'employee', 'admin']:
-        # Further validation can be implemented to check account types or other rules
         try:
             response_message = customer.open_account(values['customer_id'], values['account_type'])
             logging.info(f"New account opened: {response_message}")
@@ -355,12 +394,12 @@ def open_new_account():
 
 
 ###############                HANDLE FOR FUND TRASNFER            ###############
-@app.route('/fundTransfer', methods=['POST', 'GET'])
+@app.route('/fundTransfer', methods=['POST'])
 @cross_origin()
 def fund_transfers():
     if 'userid' not in session:
         logging.warning('Attempt to access fundTransfer without login')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug(f'Data @fundTransfer: {values}')
@@ -389,12 +428,12 @@ def fund_transfers():
 
 
 ###############                HANDLE TO REQUEST FUNDS           ###############
-@app.route('/requestFunds', methods=['POST', 'GET'])
+@app.route('/requestFunds', methods=['POST'])
 @cross_origin()
 def request_funds():
     if 'userid' not in session:
         logging.warning('User not logged in - requestFunds')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug(f'Data @requestFunds: {values}')
@@ -415,12 +454,12 @@ def request_funds():
 
 
 ###############                HANDLE TO DEPOSIT MONEY            ###############
-@app.route('/depositAmount', methods=['POST', 'GET'])
+@app.route('/depositAmount', methods=['POST'])
 @cross_origin()
 def deposit_fund():
     if 'userid' not in session:
         logging.warning('User not logged in - depositAmount')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug(f'Data @depositAmount: {values}')
@@ -441,12 +480,12 @@ def deposit_fund():
 
 
 ###############                HANDLE TO WITHDRAW MONEY            ###############
-@app.route('/withdrawAmount', methods=['POST', 'GET'])
+@app.route('/withdrawAmount', methods=['POST'])
 @cross_origin()
 def withdraw_fund():
     if 'userid' not in session:
         logging.warning('User not logged in - withdrawAmount')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug(f'Data @withdrawAmount: {values}')
@@ -467,7 +506,7 @@ def withdraw_fund():
 
 
 ###############            HANDLE TO APPROVE FUND'S REQUEST By CUSTOMER          ###############
-@app.route('/approveRequest', methods=['POST', 'GET'])
+@app.route('/approveRequest', methods=['POST'])
 @cross_origin()
 def approve_request():
     values = request.get_json()
@@ -514,11 +553,11 @@ def approve_request():
             return jsonify({'message': 'Invalid transaction details'}), 400
     else:
         logging.warning('Not logged In or Unauthorized Access - ApproveRequest')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
 
 ###############            HANDLE TO APPROVE FUND'S REQUEST By EMPLOYEE (not Tier1)         ###############
-@app.route('/approveRequestEmp', methods=['POST', 'GET'])
+@app.route('/approveRequestEmp', methods=['POST'])
 @cross_origin()
 def approve_request_employee():
     values = request.get_json()
@@ -531,38 +570,45 @@ def approve_request_employee():
     if not all(key in values for key in required):
         return jsonify({'message': 'Some data missing'}), 400
 
-    # Check if the session has the correct user and they are logged in
-    if 'userid' in session and session['userid'] == values['userid']:
-        emp = Employee()
-        amount = emp.get_amount_of_transaction(values['transaction_no'])
-
-        if amount is None:
-            return jsonify({'message': 'Wrong Transaction number'}), 404
-
-        tier = emp.get_employee_tier(values['userid'])
-
-        from_account = emp.get_fromAccount_of_transaction(values['transaction_no'])
-        to_account = emp.get_toAccount_of_transaction(values['transaction_no'])
-        status = emp.get_transaction_status(values['transaction_no'])
-
-        if from_account != -1 and to_account != -1 and amount != -1 and status != 0:
-            c = Customers()
-            result = c.fund_transfers(from_account, to_account, amount, int(values['transaction_no']))
-            return jsonify({'message': result}), 200
-        else:
-            return jsonify({'message': 'Invalid transaction_no'}), 400
-    else:
+    if 'userid' not in session or session['userid'] != values['userid']:
         logging.warning('Not logged In - ApproveRequestEmp')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
+
+    if session.get('usertype') not in ['admin', 'employee', 'tier1', 'tier2']:
+        logging.warning(
+            f"Unauthorized approveRequestEmp attempt by {session.get('userid')} ({session.get('usertype')})"
+        )
+        return jsonify({'message': 'Unauthorized access'}), 403
+
+    emp = Employee()
+    tier = emp.get_employee_tier(values['userid'])
+    if tier == "None" or tier is None:
+        logging.warning(f"Non-employee {values['userid']} attempted approveRequestEmp")
+        return jsonify({'message': 'Unauthorized access'}), 403
+
+    amount = emp.get_amount_of_transaction(values['transaction_no'])
+
+    if amount is None:
+        return jsonify({'message': 'Wrong Transaction number'}), 404
+
+    from_account = emp.get_fromAccount_of_transaction(values['transaction_no'])
+    to_account = emp.get_toAccount_of_transaction(values['transaction_no'])
+    status = emp.get_transaction_status(values['transaction_no'])
+
+    if from_account != -1 and to_account != -1 and amount != -1 and status != 0:
+        c = Customers()
+        result = c.fund_transfers(from_account, to_account, amount, int(values['transaction_no']))
+        return jsonify({'message': result}), 200
+    else:
+        return jsonify({'message': 'Invalid transaction_no'}), 400
 
 
 ###############                HANDLE TO deny FUND TRANSFER REQUEST           ###############
-@app.route('/denyRequest', methods=['POST', 'GET'])
+@app.route('/denyRequest', methods=['POST'])
 @cross_origin()
 def deny_request():
     values = request.get_json()
     logging.debug('Data @denyRequest' + str(values))
-    # print('Data @denyRequest:', values)
     if not values:
         response = {
             'message': 'No data Found'
@@ -578,22 +624,34 @@ def deny_request():
 
     if 'userid' not in session or session.get('userid') != values['userid']:
         logging.warning('Not logged In or Unauthorized Access - denyRequest')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
-    if session.get('usertype') != 'customer':
-        return jsonify({'message': 'Unauthorized access'}), 403
+    usertype = session.get('usertype')
+    if usertype == 'customer':
+        c = Customers()
+        result = c.deny_funds_requested(values['transaction_no'], session['userid'])
+        if result != 'Request Cancelled':
+            status = 403 if result == 'Unauthorized or invalid transaction' else 500
+            logging.warning(
+                'DenyRequest rejected user=%s txn=%s result=%s',
+                session['userid'], values['transaction_no'], result
+            )
+            return jsonify({'message': result}), status
+        return jsonify({'message': result}), 200
 
-    c = Customers()
-    result = c.deny_funds_requested(values['transaction_no'], session['userid'])
-    if result != 'Request Cancelled':
-        status = 403 if result == 'Unauthorized or invalid transaction' else 500
-        logging.warning(
-            'DenyRequest rejected user=%s txn=%s result=%s',
-            session['userid'], values['transaction_no'], result
-        )
-        return jsonify({'message': result}), status
+    if usertype in ['admin', 'employee', 'tier1', 'tier2']:
+        emp = Employee()
+        result = emp.deny_funds_requested(session['userid'], values['transaction_no'])
+        if result != 'Request Cancelled':
+            status = 403 if result == 'Not authorized to GET/Approve transactions' else 500
+            logging.warning(
+                'DenyRequest rejected user=%s txn=%s result=%s',
+                session['userid'], values['transaction_no'], result
+            )
+            return jsonify({'message': result}), status
+        return jsonify({'message': result}), 200
 
-    return jsonify({'message': result}), 200
+    return jsonify({'message': 'Unauthorized access'}), 403
 
 
 ###############                HANDLE TO GET TRANSACTION HISTORY            ###############
@@ -630,7 +688,7 @@ def get_transaction_history():
 
 
 ###############              HANDLE FOR GET CHEQUE (BY CUSTOMER/BANK)             ###############
-@app.route('/getCashierCheque', methods=['POST', 'GET'])
+@app.route('/getCashierCheque', methods=['POST'])
 @cross_origin()
 def make_cashier_cheque():
     values = request.get_json()
@@ -648,7 +706,6 @@ def make_cashier_cheque():
 
     # Validate if the user in the request is the same as the one logged in and check session expiration
     if 'userid' in session and session['userid'] == values['userid']:
-        # Further checks can be added here to validate the user's permission if needed
         c = Customers()
         try:
             response = c.make_cashier_check(values['userid'], values['to_account'],
@@ -659,11 +716,11 @@ def make_cashier_cheque():
             return jsonify({'message': 'Failed to process request', 'error': str(e)}), 500
     else:
         logging.warning('Not logged In - getCashierCheque')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
 
 ###############            HANDLE FOR DEPOSIT CHEQUE (BY CUSTOMER/BANK)          ###############
-@app.route('/depositCheck', methods=['POST', 'GET'])
+@app.route('/depositCheck', methods=['POST'])
 @cross_origin()
 def deposit_cheque():
     values = request.get_json()
@@ -684,7 +741,7 @@ def deposit_cheque():
         return jsonify(response), 200
     else:
         logging.warning('Not logged in or session/user mismatch - depositCheck')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
 
 ###############         HANDLE FOR GET  ISSUED CHEQUE'S LIST (BY CUSTOMER)           ###############
@@ -707,17 +764,17 @@ def get_cheque_list():
         return jsonify(response), 200
     else:
         logging.warning('Not logged in or session/user mismatch - getChequeList')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
 
 ###############                         HANDLE FOR MAKE APPOINTMENT (BY CUSTOMER)                    ###############
-@app.route('/makeAppointment', methods=['POST', 'GET'])
+@app.route('/makeAppointment', methods=['POST'])
 @cross_origin()
 def make_appointment():
     # Check if user is logged in
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized attempt to access makeAppointment')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @makeAppointment: ' + str(values))
@@ -753,7 +810,7 @@ def get_appointment_list():
     # Verify that a user is logged in and has the appropriate permissions
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized access attempt to get appointment data')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @getAppointmentList: ' + str(values))
@@ -785,13 +842,13 @@ def get_appointment_list():
 
 
 ###############                HANDLE TO REQUEST UPDATE INFO BY CUSTOMER                 ###############
-@app.route('/updateInfo', methods=['POST', 'GET'])
+@app.route('/updateInfo', methods=['POST'])
 @cross_origin()
 def update_info():
     # Check for valid session and user type
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized access attempt to update info')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @updateInfo: ' + str(values))
@@ -818,12 +875,12 @@ def update_info():
 
 
 ###############                HANDLE TO APPROVE UPDATE INFO (BY BANK)                 ###############
-@app.route('/approveUpdateInfo', methods=['POST', 'GET'])
+@app.route('/approveUpdateInfo', methods=['POST'])
 @cross_origin()
 def approve_update_info():
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Attempt to access approveUpdateInfo without proper session')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @approveUpdateInfo: ' + str(values))
@@ -841,9 +898,8 @@ def approve_update_info():
 
     try:
         emp = Employee()
-        # Check if the employee has the right to approve updates
-        if session.get('usertype') in ['admin', 'employee'] and session.get('emp_tier',
-                                                                            1) >= 2:  # Assuming tier 2 and above can approve
+        if session.get('usertype') in ['admin', 'employee', 'tier1', 'tier2'] and session.get(
+                'emp_tier', 1) >= 2:
             result = emp.approve_update_info(values['userid'], values['update_req_no'])
             return jsonify({'message': result}), 200
         else:
@@ -855,7 +911,7 @@ def approve_update_info():
 
 
 ###############                HANDLE TO deny UPDATE INFO (BY BANK)                 ###############
-@app.route('/denyUpdateInfo', methods=['POST', 'GET'])
+@app.route('/denyUpdateInfo', methods=['POST'])
 @cross_origin()
 def deny_update_info():
     values = request.get_json()
@@ -870,10 +926,10 @@ def deny_update_info():
 
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized access attempt or session expired')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
-    # Assuming that certain roles such as 'admin' or higher employee tier have the permission to deny updates
-    if session.get('usertype') not in ['admin', 'employee'] or session.get('emp_tier', 1) < 2:
+    if session.get('usertype') not in ['admin', 'employee', 'tier1', 'tier2'] or session.get(
+            'emp_tier', 1) < 2:
         logging.warning(f"Insufficient permissions to deny update info: {session.get('userid')}")
         return jsonify({'message': 'Insufficient permissions'}), 403
 
@@ -894,7 +950,7 @@ def deny_update_info():
 def get_customer():
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized access attempt to get customer data')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @getCustomer' + str(values))
@@ -967,7 +1023,7 @@ def get_employee():
 
 
 ###############                 HANDLE TO MODIFY CUSTOMER ACCOUNT (FOR BANK-ADMIN)               ###############
-@app.route('/modifyCustomer', methods=['POST', 'GET'])
+@app.route('/modifyCustomer', methods=['POST'])
 @cross_origin()
 def modify_customer():
     values = request.get_json()
@@ -976,7 +1032,7 @@ def modify_customer():
     # Ensure user is logged in and check for necessary session variables
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Unauthorized attempt to access modifyCustomer due to missing session data')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     # Check if the session user's type is appropriate to modify customer details
     if session['usertype'] not in ['admin', 'employee', 'tier1', 'tier2']:
@@ -1010,13 +1066,13 @@ def modify_customer():
 
 
 ###############                 HANDLE TO MODIFY EMPLOYEE ACCOUNT (FOR BANK-ADMIN)               ###############
-@app.route('/modifyEmployee', methods=['POST', 'GET'])
+@app.route('/modifyEmployee', methods=['POST'])
 @cross_origin()
 def modify_employee():
     # First, verify session presence and user permissions
     if 'userid' not in session or 'usertype' not in session or session.get('usertype') not in ['admin', 'employee']:
         logging.warning('Unauthorized access attempt to modify employee details')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @modifyEmployee' + str(values))
@@ -1036,7 +1092,6 @@ def modify_employee():
 
     emp = Employee()
     try:
-        # Assuming the function is named correctly in your Employee class
         result = emp.update_account_info(values['emp_id'], values['last_name'], values['middle_name'],
                                          values['first_name'], values['contact_no'], values['email_id'],
                                          values['ssn'], values['dob'], values['address'], values['tier'])
@@ -1047,13 +1102,13 @@ def modify_employee():
 
 
 ###############                 HANDLE TO DEACTIVATE ACCOUNT (FOR BANK)               ###############
-@app.route('/deactivateAccount', methods=['POST', 'GET'])
+@app.route('/deactivateAccount', methods=['POST'])
 @cross_origin()
 def deactivate_account():
     # Check if the user is logged in
     if 'userid' not in session or 'usertype' not in session:
         logging.warning('Attempt to access deactivateAccount without login')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug(f'Data @deactivateAccount: {values}')
@@ -1086,7 +1141,7 @@ def deactivate_account():
 
 
 ###############                 HANDLE TO DEACTIVATE CUSTOMER (FOR BANK)               ###############
-@app.route('/deactivateCustomer', methods=['POST', 'GET'])
+@app.route('/deactivateCustomer', methods=['POST'])
 @cross_origin()
 def deactivate_customer():
     if 'userid' not in session or 'usertype' not in session or session['usertype'] != 'tier2':
@@ -1103,7 +1158,6 @@ def deactivate_customer():
     if not all(key in values for key in required):
         return jsonify({'message': 'Some data missing'}), 400
 
-    # Assuming the `deactivate_customer` function takes `customer_id` as an argument
     try:
         emp = Employee()
         response = emp.deactivate_customer(values['userid'], values['customer_id'])
@@ -1119,7 +1173,7 @@ def deactivate_customer():
 def update_employee():
     if 'userid' not in session or 'usertype' not in session:
         logging.warning("Attempt to update employee without being logged in.")
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     values = request.get_json()
     logging.debug('Data @updateEmployee: ' + str(values))
@@ -1179,7 +1233,7 @@ def deactivate_employee():
         # Check user login and authorization
         if 'userid' not in session:
             logging.warning('Unauthorized access attempt to deactivate employee')
-            return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+            return _redirect_to('get_login_page_ui')
 
         if session.get('usertype') != 'admin':
             logging.warning('Unauthorized attempt by non-admin to deactivate employee')
@@ -1191,7 +1245,7 @@ def deactivate_employee():
 
         # Deactivate employee and handle success/failure
         emp = Employee()
-        response = emp.deactivate_employee(data['emp_id'])
+        response = emp.deactivate_employee(session['userid'], data['emp_id'])
         return jsonify({'message': response}), 200
 
     except Exception as e:
@@ -1200,12 +1254,7 @@ def deactivate_employee():
 
 
 ###############                HANDLE TO REQUEST OTP                 ###############
-
-twilio_client = Client(os.getenv('TWILIO_ACCOUNT_SID'), os.getenv('TWILIO_AUTH_TOKEN'))
-verify_sid = os.getenv('TWILIO_VERIFY_SID')
-
-
-@app.route('/sendOTP', methods=['POST', 'GET'])
+@app.route('/sendOTP', methods=['POST'])
 @cross_origin()
 def send_otp():
     values = request.get_json()
@@ -1228,11 +1277,11 @@ def send_otp():
         return jsonify({'message': 'Invalid User ID or Contact Number'}), 404
 
 
-@app.route('/resetPassword', methods=['POST', 'GET'])
+@app.route('/resetPassword', methods=['POST'])
 @cross_origin()
 def reset_password():
     values = request.get_json()
-    logging.debug('Data @resetPassword' + str(values))
+    logging.debug('Data @resetPassword userid=%s', (values or {}).get('userid'))
 
     if not values:
         return jsonify({'message': 'No data Found'}), 400
@@ -1245,9 +1294,9 @@ def reset_password():
     phone_number = user.retrieve_phone_number(values['userid'])
 
     if phone_number:
-        verification_check = twilio_client.verify.v2.services(verify_sid).verification_checks.create(to=phone_number,
-                                                                                                     code=values[
-                                                                                                         'otp'])
+        verification_check = twilio_client.verify.v2.services(verify_sid).verification_checks.create(
+            to=phone_number, code=values['otp']
+        )
         if verification_check.status == "approved":
             response = user.reset_fpassword(values['userid'], values['newPassword'])
             return jsonify({'message': response}), 200
@@ -1258,12 +1307,11 @@ def reset_password():
 
 
 ###############                         HANDLE FOR LOGOUT                    ###############
-@app.route('/logout', methods=['POST', 'GET'])
+@app.route('/logout', methods=['POST'])
 @cross_origin()
 def logout():
     values = request.get_json()
     logging.debug('Data @logout' + str(values))
-    # print('Data @logout:',values)
     if not values:
         response = {
             'message': 'No data Found'
@@ -1279,22 +1327,16 @@ def logout():
         return jsonify({'message': 'User ID mismatch'}), 401
 
     session.clear()
-    return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+    return _redirect_to('get_login_page_ui')
 
 
 ###############                         HANDLE TO GET SYSTEM LOGS                     ###############
-
-from flask import current_app, jsonify, send_from_directory, session, request, redirect, url_for
-import logging
-import os
-
-
 @app.route("/getSystemLogs", methods=['POST', 'GET'])
 def get_system_logs():
     # Check if the user is logged in and has admin privileges
     if 'userid' not in session or 'usertype' not in session or session.get('usertype') != 'admin':
         logging.warning('Unauthorized attempt to access system logs')
-        return redirect(url_for('get_login_page_ui', _external=True, _scheme='http'))
+        return _redirect_to('get_login_page_ui')
 
     # Retrieve and validate the incoming data
     values = request.get_json()
@@ -1382,10 +1424,6 @@ wire_service = build_wire_service(
 )
 set_wire_service(wire_service)
 attach_wire_routes(app, wire_service)
-
-app.config['SESSION_COOKIE_SECURE'] = True
-app.config['SESSION_COOKIE_HTTPONLY'] = True
-app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 if __name__ == '__main__':
     from argparse import ArgumentParser
