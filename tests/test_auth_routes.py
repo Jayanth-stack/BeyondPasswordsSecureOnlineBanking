@@ -7,12 +7,11 @@ import tests  # noqa: F401
 
 
 def _load_app():
-    with patch("twilio.rest.Client"):
-        import app as app_module
+    import app as app_module
 
-        importlib.reload(app_module)
-        app_module.app.config["TESTING"] = True
-        return app_module
+    importlib.reload(app_module)
+    app_module.app.config["TESTING"] = True
+    return app_module
 
 
 class AuthRouteTests(unittest.TestCase):
@@ -467,7 +466,11 @@ class PermissionRouteTests(unittest.TestCase):
 
     def test_reset_password_unknown_user(self):
         with patch("app.Customers") as customers_cls:
-            customers_cls.return_value.retrieve_phone_number.return_value = None
+            customers_cls.return_value.get_totp_state.return_value = {
+                "secret": None,
+                "enabled": False,
+                "last_step": None,
+            }
             response = self.client.post(
                 "/resetPassword",
                 json={
@@ -481,7 +484,11 @@ class PermissionRouteTests(unittest.TestCase):
 
     def test_send_otp_unknown_user(self):
         with patch("app.Customers") as customers_cls:
-            customers_cls.return_value.retrieve_phone_number.return_value = None
+            customers_cls.return_value.get_totp_state.return_value = {
+                "secret": None,
+                "enabled": False,
+                "last_step": None,
+            }
             response = self.client.post(
                 "/sendOTP",
                 json={"userid": "ghost", "requester": "Customer"},

@@ -139,27 +139,27 @@ class SessionAuthRegressionTests(unittest.TestCase):
     @patch("app.Customers")
     @patch("app.Employee")
     def test_reset_password_uses_force_reset_after_otp(self, employee_cls, customers_cls):
+        import pyotp
+
+        secret = pyotp.random_base32()
+        valid_code = pyotp.TOTP(secret, interval=30).now()
         user = customers_cls.return_value
-        user.retrieve_phone_number.return_value = "+15551234567"
+        user.get_totp_state.return_value = {"secret": secret, "enabled": True, "last_step": None}
+        user.mark_totp_verified.return_value = True
         user.reset_fpassword.return_value = "Password Updated"
 
-        mock_verify = MagicMock()
-        mock_verify.verification_checks.create.return_value.status = "approved"
-
-        with patch("app.twilio_client") as twilio_client:
-            twilio_client.verify.v2.services.return_value = mock_verify
-
-            response = self.client.post(
-                "/resetPassword",
-                json={
-                    "userid": "alice",
-                    "newPassword": "new-secret",
-                    "otp": "123456",
-                    "requester": "Customer",
-                },
-            )
+        response = self.client.post(
+            "/resetPassword",
+            json={
+                "userid": "alice",
+                "newPassword": "new-secret",
+                "otp": valid_code,
+                "requester": "Customer",
+            },
+        )
 
         self.assertEqual(response.status_code, 200)
+        user.mark_totp_verified.assert_called_once()
         user.reset_fpassword.assert_called_once_with("alice", "new-secret")
         user.reset_password.assert_not_called()
 

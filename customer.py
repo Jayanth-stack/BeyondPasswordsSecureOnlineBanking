@@ -695,3 +695,43 @@ class Customers:
                 phone_number = '+1' + phone_number
             return phone_number
         return None
+
+    def get_totp_state(self, userid):
+        query = "SELECT totp_secret, totp_enabled, last_otp_step FROM Customers WHERE customer_id = %s;"
+        cursor.execute(query, (userid,))
+        result = cursor.fetchone()
+        if not result:
+            return {'secret': None, 'enabled': False, 'last_step': None}
+        return {
+            'secret': result[0],
+            'enabled': bool(result[1]),
+            'last_step': result[2],
+        }
+
+    def set_totp_secret(self, userid, secret, enabled=False):
+        query = "UPDATE Customers SET totp_secret = %s, totp_enabled = %s WHERE customer_id = %s;"
+        cursor.execute(query, (secret, int(bool(enabled)), userid))
+        try:
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            print('Cannot save TOTP secret:', e)
+            return False
+
+    def mark_totp_verified(self, userid, step):
+        query = """
+            UPDATE Customers
+            SET totp_enabled = 1, last_otp_step = %s
+            WHERE customer_id = %s AND (last_otp_step IS NULL OR last_otp_step < %s);"""
+        cursor.execute(query, (int(step), userid, int(step)))
+        try:
+            if getattr(cursor, 'rowcount', 1) == 0:
+                db.rollback()
+                return False
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            print('Cannot mark TOTP verified:', e)
+            return False

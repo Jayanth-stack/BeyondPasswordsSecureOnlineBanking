@@ -1,9 +1,9 @@
-twilio~=9.0.4
 Flask~=3.0.3
 Flask-Bcrypt~=1.0.1
 Flask-Cors~=5.0.0
 python-dotenv~=1.0.1
 pyotp~=2.9.0
+qrcode~=8.0
 bcrypt~=4.1.2
 phonenumbers~=8.13.34
 mysql-connector-python~=8.3.0

@@ -1,13 +1,15 @@
 import logging
 import os
-from twilio.rest import Client
 from flask_bcrypt import Bcrypt
 from flask import Flask, session, jsonify, request, send_from_directory, redirect, url_for
 from flask_cors import CORS, cross_origin
 from customer import Customers
 from employee import Employee
-from twilio.base.exceptions import TwilioRestException
 from utility.encrypt import check_encrypted_password
+from utility.totp_service import (
+    get_issuer as totp_get_issuer,
+    get_otp_provider,
+)
 from dotenv import load_dotenv
 from utility.link import (
     attach_link_routes,
@@ -49,15 +51,6 @@ app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 CORS(app)
 Bcrypt(app)
-
-_twilio_sid = os.getenv('TWILIO_ACCOUNT_SID')
-_twilio_token = os.getenv('TWILIO_AUTH_TOKEN')
-twilio_client = Client(_twilio_sid, _twilio_token) if (_twilio_sid and _twilio_token) else None
-verify_sid = os.getenv('TWILIO_VERIFY_SID')
-
-
-def _get_twilio_client():
-    return twilio_client
 
 
 def _redirect_to(endpoint):
@@ -106,7 +99,8 @@ def health_check():
         'employee_db_connected': employee_module.db is not None,
         'customer_db_error': customer_module._db_init_error,
         'employee_db_error': employee_module._db_init_error,
-        'twilio_configured': bool(twilio_client is not None and verify_sid),
+        'otp_provider': get_otp_provider().name,
+        'totp_issuer': totp_get_issuer(),
         'secrets_configured': {
             'SECRET_KEY': bool(os.getenv('SECRET_KEY')),
             'RECEIPT_SECRET': bool(os.getenv('RECEIPT_SECRET')),
@@ -232,22 +226,38 @@ def login():
 
     hashed_password = user.retrieve_hashed_password(values['userid'])
     if hashed_password and check_encrypted_password(values['password'], hashed_password):
-        phone_number = user.retrieve_phone_number(values['userid'])
-        if not phone_number:
-            return jsonify({'message': 'No phone number available'}), 400
-        try:
-            twilio_client.verify.v2.services(verify_sid).verifications.create(to=phone_number, channel='sms')
-        except TwilioRestException as e:
-            return jsonify({'message': 'Failed to send OTP', 'error': str(e)}), 500
+        provider = get_otp_provider()
+        prep = provider.prepare(user, values['userid'])
+        if not prep.ok:
+            return jsonify({'message': prep.error or 'Failed to initialize OTP'}), 500
 
         # Do not grant authenticated session keys until OTP verification succeeds.
         session['pending_userid'] = values['userid']
         session['pending_usertype'] = values['usertype']
+        session['pending_totp_setup'] = prep.enrollment_required
         if values['usertype'] != 'customer':
             session['pending_emp_tier'] = user.get_employee_tier(values['userid'])
         return _redirect_to('get_verifyotp_dashboard_ui')
     else:
         return jsonify({'message': 'Invalid credentials'}), 401
+
+
+@app.route('/totp-setup', methods=['GET'])
+@cross_origin()
+def totp_setup():
+    """Return QR code enrollment data ONLY during first-time setup before TOTP is enabled."""
+    userid = session.get('pending_userid')
+    usertype = session.get('pending_usertype')
+    if not userid or not usertype:
+        return jsonify({'error': 'Session expired or invalid'}), 401
+
+    provider = get_otp_provider()
+    if not provider.supports_enrollment:
+        return jsonify({'enrollment_required': False, 'mode': provider.name}), 404
+
+    user_class = Employee if usertype in ['admin', 'employee', 'tier1', 'tier2'] else Customers
+    status_code, payload = provider.enrollment_payload(user_class(), userid)
+    return jsonify(payload), status_code
 
 
 @app.route('/verify-otp', methods=['POST'])
@@ -267,37 +277,31 @@ def verify_otp():
         return jsonify({"error": "OTP code is required"}), 400
 
     user_class = Employee if usertype in ['admin', 'employee', 'tier1', 'tier2'] else Customers
-    user = user_class()
-    phone_number = user.retrieve_phone_number(userid)
+    result = get_otp_provider().verify(user_class(), userid, otp_code, require_enrolled=False)
+    if not result.ok:
+        if result.reason == 'not_configured':
+            return jsonify({"error": "Authenticator not configured for this user"}), 400
+        if result.reason == 'replayed':
+            return jsonify({"error": "OTP code already used"}), 401
+        return jsonify({"error": "Invalid or expired OTP"}), 401
 
-    if phone_number:
-        try:
-            result = twilio_client.verify.v2.services(verify_sid).verification_checks.create(
-                to=phone_number, code=otp_code
-            )
-            if result.status == "approved":
-                pending_tier = session.pop('pending_emp_tier', 1)
-                session.pop('pending_userid', None)
-                session.pop('pending_usertype', None)
-                session['userid'] = userid
-                session['usertype'] = usertype
-                session['mfa_verified'] = True
-                if usertype != 'customer':
-                    session['emp_tier'] = pending_tier
+    pending_tier = session.pop('pending_emp_tier', 1)
+    session.pop('pending_userid', None)
+    session.pop('pending_usertype', None)
+    session.pop('pending_totp_setup', None)
+    session['userid'] = userid
+    session['usertype'] = usertype
+    session['mfa_verified'] = True
+    if usertype != 'customer':
+        session['emp_tier'] = pending_tier
 
-                if usertype == 'customer':
-                    redirect_url = 'get_customer_dash_ui'
-                else:
-                    redirect_url = f'get_tier{session.get("emp_tier", 1)}_dashboard_ui'
-                    if usertype == 'admin':
-                        redirect_url = 'get_admin_dashboard_ui'
-                return _redirect_to(redirect_url)
-            else:
-                return jsonify({"error": "Invalid OTP"}), 401
-        except TwilioRestException as e:
-            return jsonify({"error": str(e)}), 500
+    if usertype == 'customer':
+        redirect_url = 'get_customer_dash_ui'
     else:
-        return jsonify({"error": "Phone number could not be retrieved"}), 400
+        redirect_url = f'get_tier{session.get("emp_tier", 1)}_dashboard_ui'
+        if usertype == 'admin':
+            redirect_url = 'get_admin_dashboard_ui'
+    return _redirect_to(redirect_url)
 
 
 @app.route('/OTPAccess', methods=['POST'])
@@ -312,19 +316,14 @@ def otp_access():
         return jsonify({'message': 'Some data missing'}), 400
 
     user = Customers() if values.get('requester', '') == 'Customer' else Employee()
-    phone_number = user.retrieve_phone_number(values['userid'])
-    if not phone_number:
-        return jsonify({'message': 'User ID not found'}), 404
-
-    try:
-        check = twilio_client.verify.v2.services(verify_sid).verification_checks.create(
-            to=phone_number, code=values['otp']
-        )
-        if check.status == "approved":
-            return jsonify({'message': 'verified'}), 200
+    result = get_otp_provider().verify(user, values['userid'], values['otp'], require_enrolled=True)
+    if not result.ok:
+        if result.reason in ('not_configured', 'not_enrolled'):
+            return jsonify({'message': 'Authenticator not enrolled for this user'}), 400
+        if result.reason == 'replayed':
+            return jsonify({'message': 'OTP code already used'}), 401
         return jsonify({'message': 'Invalid OTP'}), 401
-    except TwilioRestException as e:
-        return jsonify({'message': 'Failed to verify OTP', 'error': str(e)}), 500
+    return jsonify({'message': 'verified'}), 200
 
 
 ###############                 HANDLE FOR FILL CUSTOMER DASH               ###############
@@ -1285,7 +1284,7 @@ def deactivate_employee():
 @cross_origin()
 def send_otp():
     values = request.get_json()
-    logging.debug('Data @sendOTP: ' + str(values))
+    logging.debug('Data @sendOTP userid=%s', (values or {}).get('userid'))
 
     if not values:
         return jsonify({'message': 'No data Found'}), 400
@@ -1295,13 +1294,8 @@ def send_otp():
         return jsonify({'message': 'Some data missing'}), 400
 
     user = Customers() if values.get('requester', '') == 'Customer' else Employee()
-    phone_number = user.retrieve_phone_number(values['userid'])
-
-    if phone_number:
-        verification = twilio_client.verify.v2.services(verify_sid).verifications.create(to=phone_number, channel='sms')
-        return jsonify({'message': 'OTP sent successfully', 'sid': verification.sid}), 200
-    else:
-        return jsonify({'message': 'Invalid User ID or Contact Number'}), 404
+    guidance = get_otp_provider().guidance(user, values['userid'])
+    return jsonify({'message': guidance.message, 'mode': guidance.mode}), guidance.status_code
 
 
 @app.route('/resetPassword', methods=['POST'])
@@ -1318,19 +1312,16 @@ def reset_password():
         return jsonify({'message': 'Some data missing'}), 400
 
     user = Customers() if values.get('requester', '') == 'Customer' else Employee()
-    phone_number = user.retrieve_phone_number(values['userid'])
+    result = get_otp_provider().verify(user, values['userid'], values['otp'], require_enrolled=True)
+    if not result.ok:
+        if result.reason in ('not_configured', 'not_enrolled'):
+            return jsonify({'message': 'Authenticator not enrolled for this user'}), 404
+        if result.reason == 'replayed':
+            return jsonify({'message': 'OTP code already used, wait for next code'}), 401
+        return jsonify({'message': 'OTP verification failed, cannot reset password'}), 401
 
-    if phone_number:
-        verification_check = twilio_client.verify.v2.services(verify_sid).verification_checks.create(
-            to=phone_number, code=values['otp']
-        )
-        if verification_check.status == "approved":
-            response = user.reset_fpassword(values['userid'], values['newPassword'])
-            return jsonify({'message': response}), 200
-        else:
-            return jsonify({'message': 'OTP verification failed, cannot reset password'}), 401
-    else:
-        return jsonify({'message': 'User ID not found'}), 404
+    response = user.reset_fpassword(values['userid'], values['newPassword'])
+    return jsonify({'message': response}), 200
 
 
 ###############                         HANDLE FOR LOGOUT                    ###############
