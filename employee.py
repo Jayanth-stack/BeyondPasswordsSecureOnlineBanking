@@ -10,15 +10,28 @@ import pymysql
 
 load_dotenv()
 
-db = mysql.connector.connect(
-    host=os.getenv('DB_HOST'),
-    user=os.getenv('DB_USER'),
-    password=os.getenv('DB_PASSWORD'),
-    port=os.getenv('DB_PORT'),
-    database=os.getenv('DB_NAME'),
-)
+def _connect_db():
+    return mysql.connector.connect(
+        host=os.getenv('DB_HOST'),
+        user=os.getenv('DB_USER'),
+        password=os.getenv('DB_PASSWORD'),
+        port=int(os.getenv('DB_PORT') or 3306),
+        database=os.getenv('DB_NAME'),
+        connection_timeout=5,
+    )
 
-cursor = db.cursor()
+
+def _init_db():
+    if os.getenv('VERCEL') and not os.getenv('DB_HOST'):
+        return None, None, 'DB_HOST not configured'
+    try:
+        conn = _connect_db()
+        return conn, conn.cursor(), None
+    except Exception as exc:
+        return None, None, type(exc).__name__
+
+
+db, cursor, _db_init_error = _init_db()
 
 
 def getdate():

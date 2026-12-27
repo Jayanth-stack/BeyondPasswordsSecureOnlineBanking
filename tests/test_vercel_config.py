@@ -99,6 +99,39 @@ class VercelConfigTests(unittest.TestCase):
         self.assertEqual(link_store.path, "/tmp/link.sqlite")
         self.assertEqual(wire_store.path, "/tmp/wire.sqlite")
 
+    def test_health_endpoint_returns_booleans_only(self):
+        with patch("mysql.connector.connect", return_value=MagicMock()), patch(
+            "twilio.rest.Client"
+        ):
+            import app as app_module
+
+            importlib.reload(app_module)
+            app_module.app.config["TESTING"] = True
+            resp = app_module.app.test_client().get("/health")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        self.assertEqual(data["status"], "ok")
+        self.assertIn("secrets_configured", data)
+        self.assertIsInstance(data["secrets_configured"]["SECRET_KEY"], bool)
+
+    def test_real_vercel_cold_start_without_db_serves_login(self):
+        import subprocess
+        import sys
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DB_")}
+        env["VERCEL"] = "1"
+        out = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "import api.index as e; c=e.app.test_client(); print(c.get('/').status_code, c.get('/health').status_code)",
+            ],
+            cwd=str(ROOT),
+            env=env,
+            text=True,
+        ).strip()
+        self.assertEqual(out, "200 200")
+
 
 if __name__ == "__main__":
     unittest.main()

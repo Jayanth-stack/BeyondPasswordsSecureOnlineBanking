@@ -27,10 +27,14 @@ load_dotenv()
 _default_log_file = '/tmp/bank.log' if os.environ.get('VERCEL') else os.path.join('SystemLogs', 'bank.log')
 _log_file = os.environ.get('BANK_LOG_FILE', _default_log_file)
 _log_dir = os.path.dirname(_log_file)
-if _log_dir:
-    os.makedirs(_log_dir, exist_ok=True)
-logging.basicConfig(level=logging.INFO, filename=_log_file, filemode='a',
-                    format='%(asctime)-15s - %(name)s - %(levelname)s - %(message)s', datefmt='%d-%m-%Y %H:%M:%S')
+try:
+    if _log_dir:
+        os.makedirs(_log_dir, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, filename=_log_file, filemode='a',
+                        format='%(asctime)-15s - %(name)s - %(levelname)s - %(message)s', datefmt='%d-%m-%Y %H:%M:%S')
+except OSError:
+    logging.basicConfig(level=logging.INFO,
+                        format='%(asctime)-15s - %(name)s - %(levelname)s - %(message)s', datefmt='%d-%m-%Y %H:%M:%S')
 otpSet = {}
 
 app = Flask(__name__)
@@ -88,6 +92,28 @@ def get_tier2_dashboard_ui():
 @app.route('/otp_page', methods=['GET'])
 def get_verifyotp_dashboard_ui():
     return send_from_directory('templates', 'OtpAuthentication.html')
+
+
+@app.route('/health', methods=['GET'])
+def health_check():
+    import customer as customer_module
+    import employee as employee_module
+
+    return jsonify({
+        'status': 'ok',
+        'db_configured': bool(os.getenv('DB_HOST')),
+        'customer_db_connected': customer_module.db is not None,
+        'employee_db_connected': employee_module.db is not None,
+        'customer_db_error': customer_module._db_init_error,
+        'employee_db_error': employee_module._db_init_error,
+        'twilio_configured': bool(twilio_client is not None and verify_sid),
+        'secrets_configured': {
+            'SECRET_KEY': bool(os.getenv('SECRET_KEY')),
+            'RECEIPT_SECRET': bool(os.getenv('RECEIPT_SECRET')),
+            'SSN_SALT': bool(os.getenv('SSN_SALT')),
+            'LINK_CHALLENGE_SECRET': bool(os.getenv('LINK_CHALLENGE_SECRET')),
+        },
+    }), 200
 
 
 ###############                   HANDLE FOR NEW REGISTER CUSTOMER             ###############
