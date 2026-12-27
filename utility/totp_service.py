@@ -1,11 +1,17 @@
-"""TOTP authenticator-app MFA helpers built on pyotp (zero external SMS cost)."""
+"""Pluggable OTP provider interface with pyotp TOTP authenticator default.
+
+Default provider: ``totp`` (Google/Microsoft Authenticator, Apple Passwords, Authy).
+Future providers (e.g., ``email`` SMTP OTP or ``sms_demo``) can implement
+``OtpProvider`` and register via ``register_provider()``, selected by ``OTP_PROVIDER``.
+"""
 from __future__ import annotations
 
 import base64
 import io
 import os
 import time
-from typing import Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Optional, Protocol, Tuple
 
 import pyotp
 import qrcode
@@ -13,6 +19,50 @@ import qrcode.image.svg
 
 TOTP_INTERVAL = 30
 DEFAULT_ISSUER = "BeyondPasswords"
+DEFAULT_PROVIDER = "totp"
+
+
+@dataclass(frozen=True)
+class OtpPrepareResult:
+    """Outcome of starting MFA during login."""
+
+    ok: bool
+    enrollment_required: bool = False
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class OtpVerifyResult:
+    """Outcome of verifying a user-submitted OTP code."""
+
+    ok: bool
+    reason: Optional[str] = None  # 'not_configured', 'not_enrolled', 'invalid', 'replayed'
+
+
+@dataclass(frozen=True)
+class OtpGuidanceResult:
+    """Response for POST /sendOTP across push/SMS/email/authenticator modes."""
+
+    status_code: int
+    message: str
+    mode: str
+
+
+class OtpProvider(Protocol):
+    """Contract for OTP delivery/verification backends."""
+
+    name: str
+    supports_enrollment: bool
+
+    def prepare(self, user: Any, userid: str) -> OtpPrepareResult: ...
+
+    def verify(
+        self, user: Any, userid: str, code: object, *, require_enrolled: bool = False
+    ) -> OtpVerifyResult: ...
+
+    def guidance(self, user: Any, userid: str) -> OtpGuidanceResult: ...
+
+    def enrollment_payload(self, user: Any, userid: str) -> Tuple[int, Dict[str, Any]]: ...
 
 
 def get_issuer() -> str:
@@ -80,3 +130,106 @@ def verify_code(
             return True, candidate_step
 
     return False, None
+
+
+class TotpAuthenticatorProvider:
+    """RFC 6238 authenticator-app MFA provider backed by user-table TOTP state."""
+
+    name = "totp"
+    supports_enrollment = True
+
+    def prepare(self, user: Any, userid: str) -> OtpPrepareResult:
+        state = user.get_totp_state(userid)
+        if not state["secret"]:
+            secret = generate_secret()
+            if not user.set_totp_secret(userid, secret, enabled=False):
+                return OtpPrepareResult(
+                    ok=False, error="Failed to initialize authenticator setup"
+                )
+            return OtpPrepareResult(ok=True, enrollment_required=True)
+        return OtpPrepareResult(ok=True, enrollment_required=not state["enabled"])
+
+    def verify(
+        self, user: Any, userid: str, code: object, *, require_enrolled: bool = False
+    ) -> OtpVerifyResult:
+        state = user.get_totp_state(userid)
+        if not state["secret"]:
+            return OtpVerifyResult(ok=False, reason="not_configured")
+        if require_enrolled and not state["enabled"]:
+            return OtpVerifyResult(ok=False, reason="not_enrolled")
+
+        ok, matched_step = verify_code(
+            state["secret"], code, last_used_step=state["last_step"]
+        )
+        if not ok or matched_step is None:
+            return OtpVerifyResult(ok=False, reason="invalid")
+        if not user.mark_totp_verified(userid, matched_step):
+            return OtpVerifyResult(ok=False, reason="replayed")
+        return OtpVerifyResult(ok=True)
+
+    def guidance(self, user: Any, userid: str) -> OtpGuidanceResult:
+        state = user.get_totp_state(userid)
+        if state["secret"] and state["enabled"]:
+            return OtpGuidanceResult(
+                status_code=200,
+                message="Open your authenticator app to get your 6-digit code.",
+                mode=self.name,
+            )
+        if state["secret"]:
+            return OtpGuidanceResult(
+                status_code=400,
+                message="Complete authenticator app setup on your next login first.",
+                mode=self.name,
+            )
+        return OtpGuidanceResult(
+            status_code=404,
+            message="Invalid User ID or Authenticator Not Enrolled",
+            mode=self.name,
+        )
+
+    def enrollment_payload(self, user: Any, userid: str) -> Tuple[int, Dict[str, Any]]:
+        state = user.get_totp_state(userid)
+        if state["enabled"]:
+            return 403, {
+                "enrollment_required": False,
+                "message": "Authenticator already enrolled",
+            }
+        if not state["secret"]:
+            return 400, {"error": "Authenticator setup not initialized"}
+
+        uri = build_provisioning_uri(state["secret"], userid)
+        return 200, {
+            "enrollment_required": True,
+            "userid": userid,
+            "issuer": get_issuer(),
+            "manual_key": state["secret"],
+            "otpauth_uri": uri,
+            "qr_svg_data_url": qr_svg_data_url(uri),
+        }
+
+
+_PROVIDERS: Dict[str, Callable[[], OtpProvider]] = {
+    "totp": TotpAuthenticatorProvider,
+}
+
+
+def register_provider(name: str, factory: Callable[[], OtpProvider]) -> None:
+    """Register a custom OTP provider (e.g., future 'email' or 'sms_demo')."""
+    key = name.strip().lower()
+    if not key:
+        raise ValueError("Provider name must be non-empty")
+    _PROVIDERS[key] = factory
+
+
+def get_otp_provider(name: Optional[str] = None) -> OtpProvider:
+    """Resolve the active OTP provider from argument or ``OTP_PROVIDER`` env var."""
+    key = (name if name is not None else os.getenv("OTP_PROVIDER", DEFAULT_PROVIDER)).strip().lower()
+    if not key:
+        key = DEFAULT_PROVIDER
+    factory = _PROVIDERS.get(key)
+    if factory is None:
+        supported = ", ".join(sorted(_PROVIDERS))
+        raise ValueError(
+            f"Unsupported OTP_PROVIDER={key!r}. Registered providers: {supported}"
+        )
+    return factory()

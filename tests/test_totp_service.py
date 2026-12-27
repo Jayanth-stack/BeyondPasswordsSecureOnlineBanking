@@ -185,5 +185,45 @@ class TotpModelQueryTests(unittest.TestCase):
         self.assertEqual(employee_module.cursor.execute.call_args.args[1], (700, "emp1", 700))
 
 
+class OtpProviderRegistryTests(unittest.TestCase):
+    def test_default_provider_is_totp(self):
+        with patch.dict("os.environ", {}, clear=False):
+            provider = totp_service.get_otp_provider()
+        self.assertEqual(provider.name, "totp")
+        self.assertTrue(provider.supports_enrollment)
+
+    def test_unknown_provider_raises_clear_error(self):
+        with self.assertRaises(ValueError) as ctx:
+            totp_service.get_otp_provider("nonexistent_provider")
+        self.assertIn("nonexistent_provider", str(ctx.exception))
+        self.assertIn("totp", str(ctx.exception))
+
+    def test_custom_provider_can_be_registered(self):
+        class StubEmailProvider:
+            name = "email_stub"
+            supports_enrollment = False
+
+            def prepare(self, user, userid):
+                return totp_service.OtpPrepareResult(ok=True, enrollment_required=False)
+
+            def verify(self, user, userid, code, *, require_enrolled=False):
+                return totp_service.OtpVerifyResult(ok=(code == "111222"))
+
+            def guidance(self, user, userid):
+                return totp_service.OtpGuidanceResult(200, "Email sent", self.name)
+
+            def enrollment_payload(self, user, userid):
+                return 404, {"enrollment_required": False}
+
+        totp_service.register_provider("email_stub", StubEmailProvider)
+        try:
+            provider = totp_service.get_otp_provider("email_stub")
+            self.assertEqual(provider.name, "email_stub")
+            self.assertTrue(provider.verify(None, "alice", "111222").ok)
+            self.assertFalse(provider.verify(None, "alice", "000000").ok)
+        finally:
+            totp_service._PROVIDERS.pop("email_stub", None)
+
+
 if __name__ == "__main__":
     unittest.main()

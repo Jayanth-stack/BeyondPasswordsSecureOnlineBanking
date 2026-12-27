@@ -7,11 +7,8 @@ from customer import Customers
 from employee import Employee
 from utility.encrypt import check_encrypted_password
 from utility.totp_service import (
-    build_provisioning_uri,
-    generate_secret as totp_generate_secret,
     get_issuer as totp_get_issuer,
-    qr_svg_data_url,
-    verify_code as totp_verify_code,
+    get_otp_provider,
 )
 from dotenv import load_dotenv
 from utility.link import (
@@ -102,7 +99,7 @@ def health_check():
         'employee_db_connected': employee_module.db is not None,
         'customer_db_error': customer_module._db_init_error,
         'employee_db_error': employee_module._db_init_error,
-        'otp_provider': 'totp',
+        'otp_provider': get_otp_provider().name,
         'totp_issuer': totp_get_issuer(),
         'secrets_configured': {
             'SECRET_KEY': bool(os.getenv('SECRET_KEY')),
@@ -229,19 +226,15 @@ def login():
 
     hashed_password = user.retrieve_hashed_password(values['userid'])
     if hashed_password and check_encrypted_password(values['password'], hashed_password):
-        state = user.get_totp_state(values['userid'])
-        if not state['secret']:
-            secret = totp_generate_secret()
-            if not user.set_totp_secret(values['userid'], secret, enabled=False):
-                return jsonify({'message': 'Failed to initialize authenticator setup'}), 500
-            enrollment_required = True
-        else:
-            enrollment_required = not state['enabled']
+        provider = get_otp_provider()
+        prep = provider.prepare(user, values['userid'])
+        if not prep.ok:
+            return jsonify({'message': prep.error or 'Failed to initialize OTP'}), 500
 
         # Do not grant authenticated session keys until OTP verification succeeds.
         session['pending_userid'] = values['userid']
         session['pending_usertype'] = values['usertype']
-        session['pending_totp_setup'] = enrollment_required
+        session['pending_totp_setup'] = prep.enrollment_required
         if values['usertype'] != 'customer':
             session['pending_emp_tier'] = user.get_employee_tier(values['userid'])
         return _redirect_to('get_verifyotp_dashboard_ui')
@@ -258,22 +251,13 @@ def totp_setup():
     if not userid or not usertype:
         return jsonify({'error': 'Session expired or invalid'}), 401
 
-    user_class = Employee if usertype in ['admin', 'employee', 'tier1', 'tier2'] else Customers
-    state = user_class().get_totp_state(userid)
-    if state['enabled']:
-        return jsonify({'enrollment_required': False, 'message': 'Authenticator already enrolled'}), 403
-    if not state['secret']:
-        return jsonify({'error': 'Authenticator setup not initialized'}), 400
+    provider = get_otp_provider()
+    if not provider.supports_enrollment:
+        return jsonify({'enrollment_required': False, 'mode': provider.name}), 404
 
-    uri = build_provisioning_uri(state['secret'], userid)
-    return jsonify({
-        'enrollment_required': True,
-        'userid': userid,
-        'issuer': totp_get_issuer(),
-        'manual_key': state['secret'],
-        'otpauth_uri': uri,
-        'qr_svg_data_url': qr_svg_data_url(uri),
-    }), 200
+    user_class = Employee if usertype in ['admin', 'employee', 'tier1', 'tier2'] else Customers
+    status_code, payload = provider.enrollment_payload(user_class(), userid)
+    return jsonify(payload), status_code
 
 
 @app.route('/verify-otp', methods=['POST'])
@@ -293,19 +277,13 @@ def verify_otp():
         return jsonify({"error": "OTP code is required"}), 400
 
     user_class = Employee if usertype in ['admin', 'employee', 'tier1', 'tier2'] else Customers
-    user = user_class()
-    state = user.get_totp_state(userid)
-    if not state['secret']:
-        return jsonify({"error": "Authenticator not configured for this user"}), 400
-
-    ok, matched_step = totp_verify_code(
-        state['secret'], otp_code, last_used_step=state['last_step']
-    )
-    if not ok or matched_step is None:
+    result = get_otp_provider().verify(user_class(), userid, otp_code, require_enrolled=False)
+    if not result.ok:
+        if result.reason == 'not_configured':
+            return jsonify({"error": "Authenticator not configured for this user"}), 400
+        if result.reason == 'replayed':
+            return jsonify({"error": "OTP code already used"}), 401
         return jsonify({"error": "Invalid or expired OTP"}), 401
-
-    if not user.mark_totp_verified(userid, matched_step):
-        return jsonify({"error": "OTP code already used"}), 401
 
     pending_tier = session.pop('pending_emp_tier', 1)
     session.pop('pending_userid', None)
@@ -338,17 +316,13 @@ def otp_access():
         return jsonify({'message': 'Some data missing'}), 400
 
     user = Customers() if values.get('requester', '') == 'Customer' else Employee()
-    state = user.get_totp_state(values['userid'])
-    if not state['secret'] or not state['enabled']:
-        return jsonify({'message': 'Authenticator not enrolled for this user'}), 400
-
-    ok, matched_step = totp_verify_code(
-        state['secret'], values['otp'], last_used_step=state['last_step']
-    )
-    if not ok or matched_step is None:
+    result = get_otp_provider().verify(user, values['userid'], values['otp'], require_enrolled=True)
+    if not result.ok:
+        if result.reason in ('not_configured', 'not_enrolled'):
+            return jsonify({'message': 'Authenticator not enrolled for this user'}), 400
+        if result.reason == 'replayed':
+            return jsonify({'message': 'OTP code already used'}), 401
         return jsonify({'message': 'Invalid OTP'}), 401
-    if not user.mark_totp_verified(values['userid'], matched_step):
-        return jsonify({'message': 'OTP code already used'}), 401
     return jsonify({'message': 'verified'}), 200
 
 
@@ -1320,19 +1294,8 @@ def send_otp():
         return jsonify({'message': 'Some data missing'}), 400
 
     user = Customers() if values.get('requester', '') == 'Customer' else Employee()
-    state = user.get_totp_state(values['userid'])
-
-    if state['secret'] and state['enabled']:
-        return jsonify({
-            'message': 'Open your authenticator app to get your 6-digit code.',
-            'mode': 'totp',
-        }), 200
-    if state['secret']:
-        return jsonify({
-            'message': 'Complete authenticator app setup on your next login first.',
-            'mode': 'totp',
-        }), 400
-    return jsonify({'message': 'Invalid User ID or Authenticator Not Enrolled'}), 404
+    guidance = get_otp_provider().guidance(user, values['userid'])
+    return jsonify({'message': guidance.message, 'mode': guidance.mode}), guidance.status_code
 
 
 @app.route('/resetPassword', methods=['POST'])
@@ -1349,18 +1312,13 @@ def reset_password():
         return jsonify({'message': 'Some data missing'}), 400
 
     user = Customers() if values.get('requester', '') == 'Customer' else Employee()
-    state = user.get_totp_state(values['userid'])
-
-    if not state['secret'] or not state['enabled']:
-        return jsonify({'message': 'Authenticator not enrolled for this user'}), 404
-
-    ok, matched_step = totp_verify_code(
-        state['secret'], values['otp'], last_used_step=state['last_step']
-    )
-    if not ok or matched_step is None:
+    result = get_otp_provider().verify(user, values['userid'], values['otp'], require_enrolled=True)
+    if not result.ok:
+        if result.reason in ('not_configured', 'not_enrolled'):
+            return jsonify({'message': 'Authenticator not enrolled for this user'}), 404
+        if result.reason == 'replayed':
+            return jsonify({'message': 'OTP code already used, wait for next code'}), 401
         return jsonify({'message': 'OTP verification failed, cannot reset password'}), 401
-    if not user.mark_totp_verified(values['userid'], matched_step):
-        return jsonify({'message': 'OTP code already used, wait for next code'}), 401
 
     response = user.reset_fpassword(values['userid'], values['newPassword'])
     return jsonify({'message': response}), 200
