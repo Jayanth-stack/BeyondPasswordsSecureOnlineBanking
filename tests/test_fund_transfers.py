@@ -114,8 +114,10 @@ class FundTransfersTests(unittest.TestCase):
         self.cursor.fetchall.side_effect = self._regular_transfer_rows((1000.0, 1, "checkin"))
 
         customer.fund_transfers(10, 20, 10.0, transaction_no=77)
-        executed = [str(call.args[0]) for call in self.cursor.execute.call_args_list]
-        self.assertTrue(any("status=0" in sql and "77" in sql for sql in executed))
+        self.assertTrue(
+            any("status=0" in call.args[0] and 77 in call.args[1]
+                for call in self.cursor.execute.call_args_list)
+        )
 
     def test_commit_failure_rolls_back(self):
         customer = self.Customers()
@@ -167,7 +169,7 @@ class DebitRequestTests(unittest.TestCase):
         self.cursor.fetchall.return_value = [(0.0, 1, "credit")]
         self.assertEqual(customer.debit_request(10, 5000.0), "Amount Debited")
         executed = " ".join(str(call.args[0]) for call in self.cursor.execute.call_args_list)
-        self.assertIn("balance=balance-", executed)
+        self.assertIn("balance=balance -", executed)
 
     def test_commit_failure_rolls_back(self):
         customer = self.Customers()

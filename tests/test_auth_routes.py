@@ -90,8 +90,8 @@ class AuthRouteTests(unittest.TestCase):
 
     def test_verify_otp_requires_code(self):
         with self.client.session_transaction() as sess:
-            sess["userid"] = "cust1"
-            sess["usertype"] = "customer"
+            sess["pending_userid"] = "cust1"
+            sess["pending_usertype"] = "customer"
         response = self.client.post("/verify-otp", json={})
         self.assertEqual(response.status_code, 400)
 

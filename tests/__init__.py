@@ -3,8 +3,10 @@ import os
 import sys
 from unittest.mock import MagicMock
 
-# Receipt HMAC is read at import time in utility.crypto_receipt.
+# Receipt HMAC and SSN salt are read from environment variables.
 os.environ.setdefault("RECEIPT_SECRET", "test-receipt-secret-do-not-use-in-prod")
+os.environ.setdefault("SSN_SALT", "test-ssn-salt-do-not-use-in-prod")
+os.environ.setdefault("SECRET_KEY", "test-flask-secret-key-do-not-use-in-prod")
 # Linked-account service is constructed at app import; keep it in-memory and secret-stable.
 os.environ.setdefault("LINK_STORE", "memory")
 os.environ.setdefault("LINK_CHALLENGE_SECRET", "test-link-challenge-secret")

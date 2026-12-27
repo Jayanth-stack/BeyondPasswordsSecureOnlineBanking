@@ -483,7 +483,7 @@ function verify_otp(otp){
     requester : 'Customer'
   };
 
-  fetch(homeURL+'verifyOTP', {
+  fetch(homeURL+'OTPAccess', {
     method : 'post',
     body : JSON.stringify(otpData),
     headers : {
@@ -1003,7 +1003,7 @@ function changePassword(userid, oldPassword, newPassword) {
     flag : 1
   };
 
-  fetch(homeURL+'resetpPassword', {
+  fetch(homeURL+'resetPassword', {
     method : 'post',
     body : JSON.stringify(resetpwData),
     headers : {
