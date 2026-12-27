@@ -1707,7 +1707,8 @@ def default_store() -> Any:
     kind = os.environ.get('WIRE_STORE', 'sqlite').strip().lower()
     if kind in {'memory', 'mem'}:
         return MemoryWireStore()
-    path = os.environ.get('WIRE_DB', DEFAULT_STORE_PATH)
+    default_path = '/tmp/wire.sqlite' if os.environ.get('VERCEL') else DEFAULT_STORE_PATH
+    path = os.environ.get('WIRE_DB', default_path)
     return SqliteWireStore(path)
 
 
