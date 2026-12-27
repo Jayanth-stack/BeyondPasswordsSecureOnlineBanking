@@ -22,9 +22,7 @@ class VercelConfigTests(unittest.TestCase):
         )
 
     def test_api_index_exports_flask_app(self):
-        with patch("mysql.connector.connect", return_value=MagicMock()), patch(
-            "twilio.rest.Client"
-        ):
+        with patch("mysql.connector.connect", return_value=MagicMock()):
             import api.index as entry
 
             importlib.reload(entry)
@@ -38,12 +36,12 @@ class VercelConfigTests(unittest.TestCase):
             if line.strip() and not line.strip().startswith("#")
         ]
         reqs = "\n".join(lines)
-        for needed in ("flask-bcrypt", "flask-cors", "python-dotenv", "mysql-connector-python"):
+        for needed in ("flask-bcrypt", "flask-cors", "python-dotenv", "pyotp", "qrcode", "mysql-connector-python"):
             self.assertIn(needed, reqs)
-        for bad in ("mysql~=", "utility~=", "argparse~="):
+        for bad in ("twilio~=", "mysql~=", "utility~=", "argparse~="):
             self.assertFalse(
                 any(line.startswith(bad) for line in lines),
-                f"Unexpected broken requirement prefix {bad} in {lines}",
+                f"Unexpected broken/removed requirement prefix {bad} in {lines}",
             )
 
     def test_frontend_js_uses_relative_home_url(self):
@@ -56,9 +54,7 @@ class VercelConfigTests(unittest.TestCase):
     def test_app_defaults_log_file_to_tmp_on_vercel(self):
         with patch.dict(os.environ, {"VERCEL": "1"}, clear=False):
             os.environ.pop("BANK_LOG_FILE", None)
-            with patch("mysql.connector.connect", return_value=MagicMock()), patch(
-                "twilio.rest.Client"
-            ):
+            with patch("mysql.connector.connect", return_value=MagicMock()):
                 import app as app_module
 
                 importlib.reload(app_module)
@@ -68,9 +64,7 @@ class VercelConfigTests(unittest.TestCase):
         tmp_log = os.path.join(tempfile.mkdtemp(), "bank.log")
         pathlib.Path(tmp_log).write_text("hello log\n", encoding="utf-8")
         with patch.dict(os.environ, {"BANK_LOG_FILE": tmp_log}, clear=False):
-            with patch("mysql.connector.connect", return_value=MagicMock()), patch(
-                "twilio.rest.Client"
-            ):
+            with patch("mysql.connector.connect", return_value=MagicMock()):
                 import app as app_module
 
                 importlib.reload(app_module)
@@ -99,10 +93,8 @@ class VercelConfigTests(unittest.TestCase):
         self.assertEqual(link_store.path, "/tmp/link.sqlite")
         self.assertEqual(wire_store.path, "/tmp/wire.sqlite")
 
-    def test_health_endpoint_returns_booleans_only(self):
-        with patch("mysql.connector.connect", return_value=MagicMock()), patch(
-            "twilio.rest.Client"
-        ):
+    def test_health_endpoint_returns_totp_and_booleans_only(self):
+        with patch("mysql.connector.connect", return_value=MagicMock()):
             import app as app_module
 
             importlib.reload(app_module)
@@ -111,6 +103,7 @@ class VercelConfigTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
         self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["otp_provider"], "totp")
         self.assertIn("secrets_configured", data)
         self.assertIsInstance(data["secrets_configured"]["SECRET_KEY"], bool)
 

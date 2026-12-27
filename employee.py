@@ -551,5 +551,45 @@ class Employee:
         print("No contact number found for the given user ID.")
         return None
 
+    def get_totp_state(self, userid):
+        query = "SELECT totp_secret, totp_enabled, last_otp_step FROM Employees WHERE emp_id = %s;"
+        cursor.execute(query, (userid,))
+        result = cursor.fetchone()
+        if not result:
+            return {'secret': None, 'enabled': False, 'last_step': None}
+        return {
+            'secret': result[0],
+            'enabled': bool(result[1]),
+            'last_step': result[2],
+        }
+
+    def set_totp_secret(self, userid, secret, enabled=False):
+        query = "UPDATE Employees SET totp_secret = %s, totp_enabled = %s WHERE emp_id = %s;"
+        cursor.execute(query, (secret, int(bool(enabled)), userid))
+        try:
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            print('Cannot save TOTP secret:', e)
+            return False
+
+    def mark_totp_verified(self, userid, step):
+        query = """
+            UPDATE Employees
+            SET totp_enabled = 1, last_otp_step = %s
+            WHERE emp_id = %s AND (last_otp_step IS NULL OR last_otp_step < %s);"""
+        cursor.execute(query, (int(step), userid, int(step)))
+        try:
+            if getattr(cursor, 'rowcount', 1) == 0:
+                db.rollback()
+                return False
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            print('Cannot mark TOTP verified:', e)
+            return False
+
 
 emp = Employee()

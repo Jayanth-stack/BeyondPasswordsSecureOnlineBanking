@@ -9,12 +9,11 @@ import tests  # noqa: F401 - installs mysql mocks and test env defaults
 
 
 def _load_app():
-    with patch("twilio.rest.Client"):
-        import app as app_module
+    import app as app_module
 
-        importlib.reload(app_module)
-        app_module.app.config["TESTING"] = True
-        return app_module
+    importlib.reload(app_module)
+    app_module.app.config["TESTING"] = True
+    return app_module
 
 
 class SecurityBaselineRouteTests(unittest.TestCase):
@@ -57,14 +56,17 @@ class SecurityBaselineRouteTests(unittest.TestCase):
         cust.check_existing_email.assert_called_once_with("alice@example.com")
 
     def test_login_stages_pending_mfa_and_verify_promotes(self):
+        import pyotp
         from utility.encrypt import encrypt
 
-        with patch("app.Customers") as cust_cls, patch("app.twilio_client") as twilio:
+        secret = pyotp.random_base32()
+        valid_code = pyotp.TOTP(secret, interval=30).now()
+
+        with patch("app.Customers") as cust_cls:
             cust = cust_cls.return_value
             cust.retrieve_hashed_password.return_value = encrypt("pw")
-            cust.retrieve_phone_number.return_value = "+14155552671"
-            twilio.verify.v2.services.return_value.verifications.create.return_value = MagicMock()
-            twilio.verify.v2.services.return_value.verification_checks.create.return_value.status = "approved"
+            cust.get_totp_state.return_value = {"secret": secret, "enabled": True, "last_step": None}
+            cust.mark_totp_verified.return_value = True
 
             login_resp = self.client.post(
                 "/login",
@@ -77,7 +79,7 @@ class SecurityBaselineRouteTests(unittest.TestCase):
                 self.assertEqual(sess.get("pending_userid"), "alice")
                 self.assertEqual(sess.get("pending_usertype"), "customer")
 
-            verify_resp = self.client.post("/verify-otp", json={"otp_code": "123456"})
+            verify_resp = self.client.post("/verify-otp", json={"otp_code": valid_code})
             self.assertIn(verify_resp.status_code, (301, 302))
             with self.client.session_transaction() as sess:
                 self.assertEqual(sess.get("userid"), "alice")
@@ -85,17 +87,14 @@ class SecurityBaselineRouteTests(unittest.TestCase):
                 self.assertTrue(sess.get("mfa_verified"))
                 self.assertNotIn("pending_userid", sess)
 
-    def test_login_fails_closed_when_twilio_errors(self):
-        from twilio.base.exceptions import TwilioRestException
+    def test_login_fails_closed_when_totp_secret_save_fails(self):
         from utility.encrypt import encrypt
 
-        with patch("app.Customers") as cust_cls, patch("app.twilio_client") as twilio:
+        with patch("app.Customers") as cust_cls:
             cust = cust_cls.return_value
             cust.retrieve_hashed_password.return_value = encrypt("pw")
-            cust.retrieve_phone_number.return_value = "+14155552671"
-            twilio.verify.v2.services.return_value.verifications.create.side_effect = TwilioRestException(
-                500, "/verifications", "boom"
-            )
+            cust.get_totp_state.return_value = {"secret": None, "enabled": False, "last_step": None}
+            cust.set_totp_secret.return_value = False
             resp = self.client.post(
                 "/login",
                 json={"userid": "alice", "password": "pw", "usertype": "customer"},
@@ -106,12 +105,20 @@ class SecurityBaselineRouteTests(unittest.TestCase):
             self.assertNotIn("pending_userid", sess)
 
     def test_otp_access_returns_verified_json(self):
-        with patch("app.Customers") as cust_cls, patch("app.twilio_client") as twilio:
-            cust_cls.return_value.retrieve_phone_number.return_value = "+14155552671"
-            twilio.verify.v2.services.return_value.verification_checks.create.return_value.status = "approved"
+        import pyotp
+
+        secret = pyotp.random_base32()
+        valid_code = pyotp.TOTP(secret, interval=30).now()
+        with patch("app.Customers") as cust_cls:
+            cust_cls.return_value.get_totp_state.return_value = {
+                "secret": secret,
+                "enabled": True,
+                "last_step": None,
+            }
+            cust_cls.return_value.mark_totp_verified.return_value = True
             resp = self.client.post(
                 "/OTPAccess",
-                json={"userid": "alice", "otp": "654321", "requester": "Customer"},
+                json={"userid": "alice", "otp": valid_code, "requester": "Customer"},
             )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.get_json()["message"], "verified")
