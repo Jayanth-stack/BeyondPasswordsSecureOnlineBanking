@@ -1,6 +1,6 @@
 document.getElementById('verifyBtn').addEventListener('click', function() {
     const userEnteredOTP = document.getElementById('otp').value;
-    const homeURL = 'http://127.0.0.1:5000/';
+    const homeURL = '/';
     const otpInputField = document.getElementById('otp');
     const verifyButton = document.getElementById('verifyBtn');
 

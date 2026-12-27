@@ -24,7 +24,8 @@ from utility.wire import (
 
 load_dotenv()
 
-_log_file = os.environ.get('BANK_LOG_FILE', os.path.join('SystemLogs', 'bank.log'))
+_default_log_file = '/tmp/bank.log' if os.environ.get('VERCEL') else os.path.join('SystemLogs', 'bank.log')
+_log_file = os.environ.get('BANK_LOG_FILE', _default_log_file)
 _log_dir = os.path.dirname(_log_file)
 if _log_dir:
     os.makedirs(_log_dir, exist_ok=True)
@@ -1353,10 +1354,10 @@ def get_system_logs():
         logging.warning("User session mismatch or unauthorized access attempt by user ID: {}".format(session['userid']))
         return jsonify({'message': 'Unauthorized operation: User ID mismatch'}), 401
 
-    # Construct the path to the log file
-    logs_directory = 'SystemLogs'
-    log_file_name = 'bank.log'
-    log_file_path = os.path.join(logs_directory, log_file_name)
+    # Construct the path to the active log file
+    log_file_path = os.path.abspath(_log_file)
+    logs_directory = os.path.dirname(log_file_path)
+    log_file_name = os.path.basename(log_file_path)
     logging.debug(f"Attempting to send file from {log_file_path}")
 
     # Ensure the log file exists
@@ -1364,10 +1365,8 @@ def get_system_logs():
         logging.error('System log file not found')
         return jsonify({'message': 'System log file not found'}), 404
 
-    print(os.path.exists(log_file_path))
-    # Attempt to send the log file
     try:
-        return send_from_directory(directory=logs_directory, filename=log_file_name, as_attachment=True)
+        return send_from_directory(directory=logs_directory, path=log_file_name, as_attachment=True)
     except Exception as e:
         logging.error(f'An error occurred when trying to send the log file: {str(e)}')
         return jsonify({'message': 'Failed to retrieve system logs', 'error': str(e)}), 500

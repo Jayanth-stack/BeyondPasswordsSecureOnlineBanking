@@ -17,7 +17,7 @@ window.onload = function() {
   localStorage.removeItem('loggedStatus');
 }
 
-const homeURL = 'http://127.0.0.1:5000/';
+const homeURL = '/';
 
 var auth_user_type, forgotpw_userid_data;
 const sign_in_btn = document.querySelector("#sign-in-btn");

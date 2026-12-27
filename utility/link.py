@@ -292,7 +292,8 @@ def _load_secret() -> str:
     env = os.environ.get('LINK_CHALLENGE_SECRET')
     if env and env.strip():
         return env.strip()
-    path = os.environ.get('LINK_SECRET_PATH', DEFAULT_SECRET_PATH)
+    default_secret = '/tmp/.link_secret' if os.environ.get('VERCEL') else DEFAULT_SECRET_PATH
+    path = os.environ.get('LINK_SECRET_PATH', default_secret)
     if os.path.exists(path):
         with open(path, 'r', encoding='utf-8') as handle:
             stored = handle.read().strip()
@@ -1392,7 +1393,8 @@ def default_store() -> Any:
     kind = os.environ.get('LINK_STORE', 'sqlite').strip().lower()
     if kind in {'memory', 'mem'}:
         return MemoryLinkStore()
-    path = os.environ.get('LINK_DB', DEFAULT_STORE_PATH)
+    default_path = '/tmp/link.sqlite' if os.environ.get('VERCEL') else DEFAULT_STORE_PATH
+    path = os.environ.get('LINK_DB', default_path)
     return SqliteLinkStore(path)
 
 

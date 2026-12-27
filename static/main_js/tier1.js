@@ -9,7 +9,7 @@ document.addEventListener("contextmenu", function(e){
   e.preventDefault();
 })
 
-const homeURL = 'http://127.0.0.1:5000/';
+const homeURL = '/';
 
 var userid, usertype, firstname, midname, lastname, email, contact, dob, ssn, address;
 
